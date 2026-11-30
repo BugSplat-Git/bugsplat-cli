@@ -444,6 +444,7 @@ dependencies = [
 name = "bugsplat-debugid"
 version = "0.1.0"
 dependencies = [
+ "debugid",
  "object",
  "serde",
  "tempfile",

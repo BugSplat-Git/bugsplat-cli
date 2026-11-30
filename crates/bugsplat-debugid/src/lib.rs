@@ -6,6 +6,7 @@
 
 mod data;
 mod elf;
+mod key;
 mod macho;
 mod pdb;
 mod pe;
@@ -20,6 +21,7 @@ use serde::Serialize;
 use crate::data::Data;
 use crate::sniff::Format;
 
+pub use crate::key::IdKey;
 pub use crate::sym::normalize_sym_module_name;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -140,7 +142,8 @@ pub fn kind_from_extension(path: &Path) -> Option<ObjectKind> {
         .map(|(_, kind)| *kind)
 }
 
-/// The form ids are compared in: uppercase, without dashes or surrounding space.
+/// An id as uppercase digits without dashes or surrounding space. Compare ids with
+/// [`IdKey`], which also treats a UUID and its Breakpad form as the same id.
 pub fn normalize_id(id: &str) -> String {
     id.trim()
         .chars()

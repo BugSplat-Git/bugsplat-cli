@@ -309,7 +309,8 @@ impl IdForm {
             }
             ObjectKind::BreakpadSym => {
                 let key = IdKey::new(&info.debug_id);
-                self.key == key || self.elf_in_breakpad.as_ref() == Some(&key)
+                self.key == key
+                    || (could_be_from_elf(info) && self.elf_in_breakpad.as_ref() == Some(&key))
             }
             _ => self.key == IdKey::new(&info.debug_id),
         }
@@ -319,6 +320,17 @@ impl IdForm {
 struct WantedName {
     requested: String,
     matcher: GlobMatcher,
+}
+
+/// Whether a `.sym` file could have been made from an ELF file. A PDB or Mach-O file's
+/// `.sym` names its OS `windows`, `mac` or `iOS`; any other OS, or none, could be an ELF
+/// platform such as Linux or Android.
+fn could_be_from_elf(info: &DebugInfo) -> bool {
+    !info.os.as_deref().is_some_and(|os| {
+        ["windows", "mac", "ios"]
+            .iter()
+            .any(|other| os.eq_ignore_ascii_case(other))
+    })
 }
 
 impl Wanted {

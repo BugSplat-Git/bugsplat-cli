@@ -175,6 +175,7 @@ fn parse(path: &Path) -> bugsplat_debugid::Result<Vec<DebugInfo>> {
                 module_name,
                 debug_id,
                 kind: *kind,
+                os: None,
                 slice: arch.as_ref().map(|_| Slice {
                     offset: 4096 * (index as u64 + 1),
                     size: 4096,
@@ -490,6 +491,25 @@ fn an_id_with_dashes_is_not_read_as_an_elf_build_id() {
     let (result, _) = run(&search);
 
     assert!(result.matches.is_empty());
+}
+
+#[test]
+fn only_a_sym_from_an_elf_platform_matches_the_elf_form_of_an_id() {
+    // Read as an ELF build id, the requested id's Breakpad form is the .sym files' id: the
+    // GUID's first three fields read the same either way round. Read as a GUID, it has an
+    // age of 2, so only a .sym that could come from an ELF file matches it.
+    let tree = Tree::new();
+    let module = |os: &str| format!("MODULE {os} x86_64 111111112222333344445555555555550 a\n");
+    for os in ["windows", "mac", "iOS", "Linux", "Android"] {
+        tree.write(&format!("{os}.sym"), module(os).as_bytes());
+    }
+    let search = Search {
+        debug_ids: vec!["1111111122223333444455555555555502".to_string()],
+        ..tree.search()
+    };
+    let result = find(&search, bugsplat_debugid::read).unwrap();
+
+    assert_eq!(tree.found(&result), ["Android.sym", "Linux.sym"]);
 }
 
 #[test]

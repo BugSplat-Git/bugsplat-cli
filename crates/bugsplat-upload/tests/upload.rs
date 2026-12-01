@@ -76,6 +76,7 @@ fn with_id(debug_id: &'static str) -> impl Fn(&Path) -> bugsplat_debugid::Result
             module_name: path.file_name().unwrap().to_string_lossy().into_owned(),
             debug_id: debug_id.to_string(),
             kind: ObjectKind::Pdb,
+            os: None,
             arch: None,
             slice: None,
         }])
@@ -455,6 +456,7 @@ async fn each_slice_of_a_fat_file_uploads_under_its_own_id() {
                 module_name: "MyApp".to_string(),
                 debug_id: debug_id.to_string(),
                 kind: ObjectKind::MachO,
+                os: None,
                 arch: Some(arch.to_string()),
                 slice: Some(Slice {
                     offset: *offset,

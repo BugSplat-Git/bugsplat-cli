@@ -177,6 +177,7 @@ mod tests {
             module_name: module_name.to_string(),
             debug_id: debug_id.to_string(),
             kind: ObjectKind::Pdb,
+            os: None,
             arch: None,
             slice: None,
         }
@@ -315,6 +316,7 @@ mod tests {
                         size: 16,
                     }),
                     kind: ObjectKind::MachO,
+                    os: None,
                     ..info(&dwarf, "App", "AAAA")
                 },
                 DebugInfo {
@@ -324,6 +326,7 @@ mod tests {
                         size: 24,
                     }),
                     kind: ObjectKind::MachO,
+                    os: None,
                     ..info(&dwarf, "App", "BBBB")
                 },
             ])

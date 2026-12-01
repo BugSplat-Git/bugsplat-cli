@@ -53,6 +53,10 @@ pub struct DebugInfo {
     /// The id as BugSplat stores it. Empty when the file is a known kind without an id.
     pub debug_id: String,
     pub kind: ObjectKind,
+    /// The OS on a Breakpad `.sym` file's `MODULE` line, such as `Linux` or `windows`;
+    /// `None` for every other kind. It isn't part of the JSON output.
+    #[serde(skip)]
+    pub os: Option<String>,
     pub arch: Option<String>,
     /// Set for each object of a fat Mach-O file; `None` when the object is the whole file.
     pub slice: Option<Slice>,
@@ -165,6 +169,7 @@ fn read_file(path: &Path) -> Result<Vec<DebugInfo>> {
         module_name: file_name(path),
         debug_id,
         kind,
+        os: None,
         arch,
         slice: None,
     };
@@ -232,6 +237,7 @@ fn sym_object(path: &Path, module: sym::Module) -> DebugInfo {
         module_name: module.name,
         debug_id: module.id,
         kind: ObjectKind::BreakpadSym,
+        os: module.os,
         arch: module.arch,
         slice: None,
     }

@@ -9,6 +9,7 @@ const MAX_FIRST_LINE: u64 = 64 * 1024;
 pub(crate) struct Module {
     pub id: String,
     pub name: String,
+    pub os: Option<String>,
     pub arch: Option<String>,
 }
 
@@ -17,14 +18,16 @@ pub(crate) fn read(data: &Data) -> Option<Module> {
     let (id, name) = parse_first_line(&line)?;
     // MODULE <os> <arch> <id> <name>
     let mut fields = line.split_whitespace();
-    let arch = (fields.next() == Some("MODULE"))
-        .then(|| fields.nth(1))
-        .flatten()
-        .map(str::to_string);
+    let (os, arch) = if fields.next() == Some("MODULE") {
+        (fields.next(), fields.next())
+    } else {
+        (None, None)
+    };
     Some(Module {
         id: id.to_string(),
         name: normalize_sym_module_name(name),
-        arch,
+        os: os.map(str::to_string),
+        arch: arch.map(str::to_string),
     })
 }
 

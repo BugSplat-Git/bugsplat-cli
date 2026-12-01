@@ -144,6 +144,7 @@ fn read_objects(path: &Path) -> Vec<(DebugInfo, u64)> {
                 module_name: file_name(path),
                 debug_id: thin.uuid?,
                 kind: ObjectKind::MachO,
+                os: None,
                 arch: thin.arch,
                 slice,
             };

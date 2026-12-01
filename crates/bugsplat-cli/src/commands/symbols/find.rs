@@ -218,6 +218,7 @@ mod tests {
                 module_name: module.to_string(),
                 debug_id: id.to_string(),
                 kind,
+                os: None,
                 arch: None,
                 slice: None,
             },

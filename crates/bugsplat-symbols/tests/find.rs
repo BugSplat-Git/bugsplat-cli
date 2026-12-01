@@ -612,6 +612,18 @@ fn a_pe_id_padded_to_a_guid_matches_only_exactly() {
         tree.found(&run(&search(format!("{zeros}018000"))).0)
             .is_empty()
     );
+
+    // Requested together, each is still looked for on its own.
+    let (found, other) = (format!("{zeros}18000"), format!("{zeros}018000"));
+    for ids in [[&found, &other], [&other, &found]] {
+        let (result, _) = run(&Search {
+            debug_ids: ids.iter().map(|id| id.to_string()).collect(),
+            ..tree.search()
+        });
+        assert_eq!(tree.found(&result), ["unityengine.dll"], "{ids:?}");
+        assert_eq!(result.matches[0].matched_ids, [found.as_str()], "{ids:?}");
+        assert_eq!(result.missing_ids, [other.as_str()], "{ids:?}");
+    }
 }
 
 #[test]

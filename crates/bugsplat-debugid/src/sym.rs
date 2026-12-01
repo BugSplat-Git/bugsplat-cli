@@ -87,7 +87,9 @@ fn is_js_line_terminator(c: char) -> bool {
 /// the binary: a trailing `.debug` is dropped (`libfoo.so.2.debug`), and so is a trailing `.dSYM`
 /// with the `.app` or `.framework` before it (node-dump-syms writes `App.app.dSYM` for `App`).
 pub fn normalize_sym_module_name(name: &str) -> String {
-    let mut name = name;
+    // Stack walkers use the last component of a path-bearing debug file (`C:\build\app.pdb`), as
+    // rust-minidump's `leafname` does. A drive letter counts as a separator.
+    let mut name = name.rsplit(['/', '\\', ':']).next().unwrap_or(name);
     let mut bundle = false;
     loop {
         if let Some(stem) = strip_suffix_ignore_case(name, ".debug") {
@@ -155,6 +157,9 @@ mod tests {
             ("a.app.DSYM.debug", "a"),
             ("", ""),
             ("é.dSYM", "é"),
+            ("C:\\build\\app.pdb", "app.pdb"),
+            ("/home/ci/out/libfoo.so.1", "libfoo.so.1"),
+            ("C:app.pdb", "app.pdb"),
         ] {
             assert_eq!(normalize_sym_module_name(name), expected, "{name}");
         }

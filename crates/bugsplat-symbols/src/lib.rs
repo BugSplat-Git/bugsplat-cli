@@ -266,24 +266,52 @@ struct Wanted {
 
 struct WantedId {
     requested: String,
-    key: IdKey,
-    /// The Breakpad id the requested id would have if it were an ELF build id, which only
-    /// a `.sym` file can have.
-    elf_in_breakpad: Option<IdKey>,
+    /// The requested id, and any later request with the same key, which is reported as
+    /// this one.
+    forms: Vec<IdForm>,
 }
 
 impl WantedId {
     fn matches(&self, info: &DebugInfo) -> bool {
-        let key = IdKey::new(&info.debug_id);
+        self.forms.iter().any(|form| form.matches(info))
+    }
+}
+
+#[derive(PartialEq)]
+struct IdForm {
+    key: IdKey,
+    /// ELF build ids compare as their digits: read as a GUID and an age, ids of different
+    /// lengths such as `…FF01` and `…FF00000001` would be the same.
+    digits: String,
+    /// The Breakpad id the requested id would have if it were an ELF build id, which only
+    /// a `.sym` file can have. An id written with dashes is a GUID, not a build id.
+    elf_in_breakpad: Option<IdKey>,
+}
+
+impl IdForm {
+    fn new(id: &str) -> Self {
+        Self {
+            key: IdKey::new(id),
+            digits: bugsplat_debugid::normalize_id(id),
+            elf_in_breakpad: if id.contains('-') {
+                None
+            } else {
+                IdKey::of_elf_in_breakpad(id)
+            },
+        }
+    }
+
+    fn matches(&self, info: &DebugInfo) -> bool {
         match info.kind {
             ObjectKind::Elf => {
-                self.key == key
+                self.digits == bugsplat_debugid::normalize_id(&info.debug_id)
                     || IdKey::of_elf_in_breakpad(&info.debug_id).as_ref() == Some(&self.key)
             }
             ObjectKind::BreakpadSym => {
+                let key = IdKey::new(&info.debug_id);
                 self.key == key || self.elf_in_breakpad.as_ref() == Some(&key)
             }
-            _ => self.key == key,
+            _ => self.key == IdKey::new(&info.debug_id),
         }
     }
 }
@@ -297,13 +325,19 @@ impl Wanted {
     fn new(search: &Search) -> Result<Self> {
         let mut ids: Vec<WantedId> = Vec::new();
         for id in &search.debug_ids {
-            let key = IdKey::new(id);
-            if !ids.iter().any(|known| known.key == key) {
-                ids.push(WantedId {
+            let form = IdForm::new(id);
+            // Forms of one id are requested once, but a form can match files the first
+            // one doesn't, such as an ELF file or its .sym, so every form is kept.
+            match ids
+                .iter_mut()
+                .find(|known| known.forms.iter().any(|known| known.key == form.key))
+            {
+                Some(known) if !known.forms.contains(&form) => known.forms.push(form),
+                Some(_) => {}
+                None => ids.push(WantedId {
                     requested: id.trim().to_string(),
-                    key,
-                    elf_in_breakpad: IdKey::of_elf_in_breakpad(id),
-                });
+                    forms: vec![form],
+                }),
             }
         }
 

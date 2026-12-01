@@ -452,6 +452,78 @@ fn an_elf_build_id_and_its_breakpad_id_find_the_binary_and_the_sym() {
 }
 
 #[test]
+fn elf_build_ids_of_different_lengths_do_not_match_each_other() {
+    // Read as a GUID and an age, each pair is the same id.
+    let tree = Tree::new();
+    tree.symbol("17", ELF, "00112233445566778899AABBCCDDEEFF01");
+    tree.symbol("20", ELF, "00112233445566778899AABBCCDDEEFF00000001");
+    tree.symbol("16", ELF, "00112233445566778899AABBCCDDEEFF");
+    tree.symbol("18", ELF, "00112233445566778899AABBCCDDEEFF0000");
+
+    let found = |id: &str| {
+        let search = Search {
+            debug_ids: vec![id.to_string()],
+            ..tree.search()
+        };
+        tree.found(&run(&search).0)
+    };
+
+    assert_eq!(found("00112233445566778899aabbccddeeff01"), ["17"]);
+    assert_eq!(found("00112233445566778899AABBCCDDEEFF00000001"), ["20"]);
+    assert_eq!(found("00112233445566778899AABBCCDDEEFF"), ["16"]);
+    assert_eq!(found("00112233445566778899AABBCCDDEEFF0000"), ["18"]);
+}
+
+#[test]
+fn an_id_with_dashes_is_not_read_as_an_elf_build_id() {
+    // A .sym whose id is its GUID's own ELF Breakpad form, with an age of 0.
+    let tree = Tree::new();
+    tree.symbol(
+        "windows.sym",
+        SYM,
+        "111111112222333344445555555555550 windows.pdb",
+    );
+    let search = Search {
+        debug_ids: vec!["11111111-2222-3333-4444-555555555555-10".to_string()],
+        ..tree.search()
+    };
+    let (result, _) = run(&search);
+
+    assert!(result.matches.is_empty());
+}
+
+#[test]
+fn the_order_of_the_forms_of_one_id_does_not_lose_matches() {
+    let bare = "00112233445566778899AABBCCDDEEFF";
+    let with_age = "00112233445566778899AABBCCDDEEFF0";
+    let tree = Tree::new();
+    tree.symbol("build/lib.so", ELF, bare);
+    tree.symbol(
+        "syms/lib.so.sym",
+        SYM,
+        "33221100554477668899AABBCCDDEEFF0 lib.so",
+    );
+
+    for ids in [[with_age, bare], [bare, with_age]] {
+        let search = Search {
+            debug_ids: ids.iter().map(|id| id.to_string()).collect(),
+            ..tree.search()
+        };
+        let (result, _) = run(&search);
+
+        assert_eq!(
+            tree.found(&result),
+            ["build/lib.so", "syms/lib.so.sym"],
+            "{ids:?}"
+        );
+        for found in &result.matches {
+            assert_eq!(found.matched_ids, [ids[0]], "{ids:?}");
+        }
+        assert!(result.is_complete(), "{ids:?}");
+    }
+}
+
+#[test]
 fn elf_and_pe_ids_that_are_not_guid_shaped_still_match_exactly() {
     let tree = Tree::new();
     tree.symbol("long", ELF, ELF_ID);

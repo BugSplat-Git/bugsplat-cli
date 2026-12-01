@@ -4,7 +4,7 @@
 //! `SimpleSymbolSupplier` and rust-minidump's `breakpad_sym_lookup`, which BugSplat's
 //! processor runs. The debug file is the name on the `.sym` file's `MODULE` line.
 
-use bugsplat_debugid::normalize_sym_module_name;
+use bugsplat_debugid::{normalize_sym_module_name, sym_file_name_for_module};
 
 /// The name of the `.sym` file generated from `input_file_name`, whose `MODULE` line names
 /// `module_name`. The input's name is only used when the line names no module.
@@ -15,21 +15,13 @@ pub fn sym_file_name(input_file_name: &str, module_name: &str) -> String {
     } else {
         module
     };
-    match strip_suffix_ignore_case(&name, ".pdb").filter(|stem| !stem.is_empty()) {
-        Some(stem) => format!("{stem}.sym"),
-        None => format!("{name}.sym"),
-    }
+    sym_file_name_for_module(&name)
 }
 
 /// The last component of a path. A drive letter counts as a separator: on Windows `C:app.sym`
 /// would be written outside the output folder.
 fn leaf(name: &str) -> &str {
     name.rsplit(['/', '\\', ':']).next().unwrap_or(name)
-}
-
-fn strip_suffix_ignore_case<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
-    let cut = name.len().checked_sub(suffix.len())?;
-    (name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(suffix)).then(|| &name[..cut])
 }
 
 #[cfg(test)]

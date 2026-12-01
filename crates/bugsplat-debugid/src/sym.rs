@@ -110,6 +110,17 @@ pub fn normalize_sym_module_name(name: &str) -> String {
     name.to_string()
 }
 
+/// The name of the `.sym` file stack walkers look for under `<module>/<debug id>/`, given the
+/// module name as `normalize_sym_module_name` returns it: a trailing `.pdb` is replaced by
+/// `.sym` (`my_app.pdb` → `my_app.sym`), and any other name gets `.sym` appended
+/// (`addon.node` → `addon.node.sym`).
+pub fn sym_file_name_for_module(module_name: &str) -> String {
+    match strip_suffix_ignore_case(module_name, ".pdb").filter(|stem| !stem.is_empty()) {
+        Some(stem) => format!("{stem}.sym"),
+        None => format!("{module_name}.sym"),
+    }
+}
+
 fn strip_suffix_ignore_case<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     let cut = name.len().checked_sub(suffix.len())?;
     (name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(suffix)).then(|| &name[..cut])
@@ -146,6 +157,21 @@ mod tests {
             ("é.dSYM", "é"),
         ] {
             assert_eq!(normalize_sym_module_name(name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn names_sym_files_after_their_module() {
+        for (module, expected) in [
+            ("addon.node", "addon.node.sym"),
+            ("libfoo.so.1", "libfoo.so.1.sym"),
+            ("Electron Framework", "Electron Framework.sym"),
+            ("my_app.pdb", "my_app.sym"),
+            ("BugSplat.PDB", "BugSplat.sym"),
+            ("electron.exe.pdb", "electron.exe.sym"),
+            (".pdb", ".pdb.sym"),
+        ] {
+            assert_eq!(sym_file_name_for_module(module), expected, "{module}");
         }
     }
 

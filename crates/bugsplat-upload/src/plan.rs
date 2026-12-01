@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use bugsplat_debugid::{DebugInfo, Slice};
+use bugsplat_debugid::{DebugInfo, ObjectKind, Slice, sym_file_name_for_module};
 use serde::Serialize;
 
 use crate::find::has_extension;
@@ -110,8 +110,15 @@ where
 
 fn with_debug_info(info: DebugInfo) -> SymbolFile {
     let has_id = !info.debug_id.is_empty();
+    // Stack walkers look a .sym file up by its module's name, not by what the file is called:
+    // a dump_syms output named addon.sym is stored as addon.node.sym for module addon.node.
+    let name = if info.kind == ObjectKind::BreakpadSym && !info.module_name.is_empty() {
+        sym_file_name_for_module(&info.module_name)
+    } else {
+        file_name(&info.path)
+    };
     SymbolFile {
-        name: file_name(&info.path),
+        name,
         size: info
             .slice
             .map_or_else(|| file_size(&info.path), |slice| slice.size),
@@ -201,6 +208,39 @@ mod tests {
         assert_eq!(files[0].module_name, "app.pdb");
         assert_eq!(files[0].debug_id, "ABC1");
         assert_eq!(files[0].size, 5);
+    }
+
+    #[test]
+    fn a_sym_file_is_stored_under_the_name_its_module_calls_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [
+            write(dir.path(), "addon.sym", b"MODULE"),
+            write(dir.path(), "BsSndRpt.sym", b"MODULE"),
+            write(dir.path(), "renamed.sym", b"MODULE"),
+        ];
+        let files = plan(&paths, |path| {
+            let module = match file_name(path).as_str() {
+                "addon.sym" => "addon.node",
+                "BsSndRpt.sym" => "BsSndRpt.pdb",
+                _ => "libfoo.so.1",
+            };
+            Ok(vec![DebugInfo {
+                kind: ObjectKind::BreakpadSym,
+                ..info(path, module, "ABC1")
+            }])
+        });
+        let names: Vec<_> = files
+            .iter()
+            .map(|file| (file.module_name.as_str(), file.name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("addon.node", "addon.node.sym"),
+                ("BsSndRpt.pdb", "BsSndRpt.sym"),
+                ("libfoo.so.1", "libfoo.so.1.sym"),
+            ]
+        );
     }
 
     #[test]

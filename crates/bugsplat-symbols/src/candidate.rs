@@ -14,6 +14,8 @@ const MAGICS: &[&[u8]] = &[
     b"BSJB",
     b"\x7fELF",
     b"MODULE ",
+    // A .sym file saved with a UTF-8 byte order mark, which the reader skips.
+    b"\xef\xbb\xbfMODULE ",
     &[0xfe, 0xed, 0xfa, 0xce],
     &[0xce, 0xfa, 0xed, 0xfe],
     &[0xfe, 0xed, 0xfa, 0xcf],
@@ -295,6 +297,10 @@ mod tests {
             ("portable PDB", b"BSJB\x01\x00\x01\x00"),
             ("ELF", b"\x7fELF\x02\x01\x01\x00"),
             ("Breakpad", b"MODULE Linux x86_64 0123 app"),
+            (
+                "Breakpad with a BOM",
+                b"\xef\xbb\xbfMODULE Linux x86_64 0123 app",
+            ),
             ("Mach-O 32", &[0xfe, 0xed, 0xfa, 0xce, 0, 0, 0, 0]),
             ("Mach-O 32 LE", &[0xce, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]),
             ("Mach-O 64", &[0xfe, 0xed, 0xfa, 0xcf, 0, 0, 0, 0]),

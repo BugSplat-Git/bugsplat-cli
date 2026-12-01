@@ -324,6 +324,9 @@ impl IdForm {
                 self.key == key
                     || (could_be_from_elf(info) && self.elf_in_breakpad.as_ref() == Some(&key))
             }
+            // A PE id is a timestamp and an image size, not a GUID and an age: one padded to
+            // 32 digits would read as a GUID whose age absorbs the size's leading zeros.
+            ObjectKind::Pe => self.digits == bugsplat_debugid::normalize_id(&info.debug_id),
             _ => self.key == IdKey::new(&info.debug_id),
         }
     }

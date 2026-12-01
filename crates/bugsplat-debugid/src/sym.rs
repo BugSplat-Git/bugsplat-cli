@@ -16,8 +16,8 @@ pub(crate) struct Module {
 pub(crate) fn read(data: &Data) -> Option<Module> {
     let line = first_line(data);
     let (id, name) = parse_first_line(&line)?;
-    // MODULE <os> <arch> <id> <name>
-    let mut fields = line.split_whitespace();
+    // MODULE <os> <arch> <id> <name>, maybe after a byte order mark
+    let mut fields = line.trim_start_matches('\u{feff}').split_whitespace();
     let (os, arch) = if fields.next() == Some("MODULE") {
         (fields.next(), fields.next())
     } else {

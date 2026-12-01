@@ -503,6 +503,11 @@ fn only_a_sym_from_an_elf_platform_matches_the_elf_form_of_an_id() {
     for os in ["windows", "mac", "iOS", "Linux", "Android"] {
         tree.write(&format!("{os}.sym"), module(os).as_bytes());
     }
+    // A byte order mark before MODULE doesn't hide the OS.
+    tree.write(
+        "bom-windows.sym",
+        format!("\u{feff}{}", module("windows")).as_bytes(),
+    );
     let search = Search {
         debug_ids: vec!["1111111122223333444455555555555502".to_string()],
         ..tree.search()
@@ -585,6 +590,28 @@ fn elf_and_pe_ids_that_are_not_guid_shaped_still_match_exactly() {
     assert!(found("010203040506070800").is_empty());
     assert_eq!(found("5f3a1b2c1a000"), ["pe.exe"]);
     assert!(found("5F3A1B2C01A000").is_empty());
+}
+
+#[test]
+fn a_pe_id_padded_to_a_guid_matches_only_exactly() {
+    // A zero timestamp is padded to 32 digits before the image size, so the id is GUID
+    // shaped; read as a GUID and an age, the second request would be the same id.
+    let tree = Tree::new();
+    let zeros = "0".repeat(32);
+    tree.symbol("unityengine.dll", PE, &format!("{zeros}18000"));
+    let search = |id: String| Search {
+        debug_ids: vec![id],
+        ..tree.search()
+    };
+
+    assert_eq!(
+        tree.found(&run(&search(format!("{zeros}18000"))).0),
+        ["unityengine.dll"]
+    );
+    assert!(
+        tree.found(&run(&search(format!("{zeros}018000"))).0)
+            .is_empty()
+    );
 }
 
 #[test]

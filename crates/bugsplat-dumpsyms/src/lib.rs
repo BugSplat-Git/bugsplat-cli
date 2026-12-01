@@ -83,7 +83,7 @@ impl Symbols {
     /// is replaced, unless it is the file the symbols came from.
     pub fn write_to(&self, dir: &Path) -> Result<PathBuf> {
         let path = dir.join(&self.file_name);
-        // A binary can be named like its own .sym file: `hello.sym` converts to `hello.sym`.
+        // A binary can be named like its own .sym file: a PE `app.sym` whose PDB is `app.pdb`.
         if let (Ok(destination), Ok(source)) =
             (fs::canonicalize(&path), fs::canonicalize(&self.source))
             && destination == source

@@ -53,7 +53,7 @@ fn elf() {
         module_lines(&all),
         ["MODULE Linux x86_64 6F21FE85DDC71F4404C237310A56081F0 hello.elf"]
     );
-    assert_eq!(all[0].file_name, "hello.sym");
+    assert_eq!(all[0].file_name, "hello.elf.sym");
     assert_eq!(all[0].module.os, "Linux");
     assert_eq!(all[0].module.arch, "x86_64");
     assert_eq!(all[0].module.debug_id, "6F21FE85DDC71F4404C237310A56081F0");
@@ -69,7 +69,7 @@ fn elf() {
         stored(&all[0]),
         (
             "6F21FE85DDC71F4404C237310A56081F0".to_string(),
-            "hello".to_string()
+            "hello.elf".to_string()
         )
     );
 }
@@ -318,11 +318,12 @@ fn files_dump_syms_cannot_convert_are_unsupported() {
 
 #[test]
 fn a_binary_named_like_its_sym_file_is_not_replaced() {
+    // A PE's .sym file is named after its PDB, BsSndRpt.pdb, so this binary would be replaced.
     let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("hello.sym");
-    fs::copy(fixture("elfy/hello.elf"), &binary).unwrap();
+    let binary = dir.path().join("BsSndRpt.sym");
+    fs::copy(fixture("pdb-guid/bssndrpt.exe"), &binary).unwrap();
     let all = read(&binary).unwrap();
-    assert_eq!(all[0].file_name, "hello.sym");
+    assert_eq!(all[0].file_name, "BsSndRpt.sym");
 
     assert!(matches!(
         all[0].write_to(dir.path()),
@@ -330,14 +331,14 @@ fn a_binary_named_like_its_sym_file_is_not_replaced() {
     ));
     assert_eq!(
         fs::read(&binary).unwrap(),
-        fs::read(fixture("elfy/hello.elf")).unwrap()
+        fs::read(fixture("pdb-guid/bssndrpt.exe")).unwrap()
     );
 
     let written = all[0].write_to(&dir.path().join("syms")).unwrap();
     assert!(
         fs::read_to_string(written)
             .unwrap()
-            .starts_with("MODULE Linux x86_64 ")
+            .starts_with("MODULE windows x86 ")
     );
 }
 

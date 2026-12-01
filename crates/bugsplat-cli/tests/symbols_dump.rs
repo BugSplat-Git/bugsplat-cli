@@ -43,6 +43,49 @@ fn fixture(relative: &str) -> PathBuf {
     path
 }
 
+/// A universal dylib and its dSYM; see crates/bugsplat-dumpsyms/tests/fixtures.rs.
+const LEAF_IDS: [&str; 2] = [
+    "7A4159AE89593DCBB5514D7E9FDDE4290",
+    "9E24E711D31434FE9B1F1E2989FD309C0",
+];
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// `<dir>/libleaf.dylib` and `<dir>/libleaf.dylib.dSYM`.
+fn leaf_build(dir: &Path) {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("bugsplat-dumpsyms")
+        .join("tests")
+        .join("fixtures")
+        .join("leaf");
+    fs::create_dir_all(dir).unwrap();
+    fs::copy(fixtures.join("libleaf.dylib"), dir.join("libleaf.dylib")).unwrap();
+    copy_dir(
+        &fixtures.join("libleaf.dylib.dSYM"),
+        &dir.join("libleaf.dylib.dSYM"),
+    );
+}
+
+fn records(path: &Path, kind: &str) -> usize {
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with(kind))
+        .count()
+}
+
 fn stdout(assert: &assert_cmd::assert::Assert) -> String {
     String::from_utf8(assert.get_output().stdout.clone()).unwrap()
 }
@@ -277,6 +320,43 @@ fn dump_keeps_names_that_differ_by_case_side_by_side() {
         .success();
     for name in ["libFoo.so.sym", "libfoo.so.sym", "LIBFOO.so.sym"] {
         assert!(dir.path().join("syms").join(name).is_file(), "{name}");
+    }
+}
+
+/// The issue: a `.sym` from the dSYM alone had no `STACK CFI`, and one from the binary
+/// alone no `FUNC`. https://github.com/BugSplat-Git/bugsplat-cli/issues/37
+#[test]
+fn dump_combines_a_dsym_with_its_binary_and_writes_each_module_once() {
+    let dir = tempfile::tempdir().unwrap();
+    leaf_build(&dir.path().join("build"));
+
+    for inputs in [
+        vec!["build/libleaf.dylib.dSYM"],
+        vec!["build/libleaf.dylib"],
+        vec!["build/libleaf.dylib", "build/libleaf.dylib.dSYM"],
+    ] {
+        let out = dir.path().join("syms");
+        let _ = fs::remove_dir_all(&out);
+        let assert = bugsplat(dir.path())
+            .args(["symbols", "dump", "--json", "-o", "syms"])
+            .args(&inputs)
+            .assert()
+            .success();
+
+        let dumped = json_stdout(&assert);
+        let ids: Vec<&str> = dumped
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|sym| sym["debugId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, LEAF_IDS, "{inputs:?}");
+        for id in LEAF_IDS {
+            let sym = out.join(id).join("libleaf.dylib.sym");
+            assert_eq!(records(&sym, "FUNC "), 2, "{inputs:?}");
+            assert!(records(&sym, "STACK CFI INIT ") > 0, "{inputs:?}");
+        }
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 2, "{inputs:?}");
     }
 }
 
@@ -567,4 +647,32 @@ async fn dump_syms_fails_when_nothing_can_be_converted() {
         "{err}"
     );
     assert_eq!(stdout(&assert), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_binary_and_its_dsym_selected_together_upload_one_complete_sym_file_per_debug_id() {
+    let dir = tempfile::tempdir().unwrap();
+    leaf_build(&dir.path().join("build"));
+    let mut command = bugsplat(dir.path());
+    command.args([
+        "symbols", "upload", "-d", "build", "-f", "*", "-m", "-l", "store",
+    ]);
+
+    let assert = run(command).await.success();
+
+    assert!(
+        stdout(&assert).contains("Copied 2 files"),
+        "{}",
+        stdout(&assert)
+    );
+    for id in LEAF_IDS {
+        let stored = dir
+            .path()
+            .join("store")
+            .join("libleaf.dylib")
+            .join(id)
+            .join("libleaf.dylib.sym");
+        assert_eq!(records(&stored, "FUNC "), 2, "{id}");
+        assert!(records(&stored, "STACK CFI INIT ") > 0, "{id}");
+    }
 }

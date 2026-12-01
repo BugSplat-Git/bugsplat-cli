@@ -612,3 +612,31 @@ fn a_dsym_finds_the_binary_inside_an_app_or_framework_bundle() {
         assert_eq!(from_binary[0].companion, Some(dwarf));
     }
 }
+
+/// A binary and an `.app.dSYM` selected from different folders pair up from either side,
+/// though the bundle is not named after the binary.
+#[test]
+fn a_binary_finds_a_selected_dsym_bundle_with_another_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = leaf_binary(&dir.path().join("bin").join("Leaf"));
+    let bundle = dir.path().join("symbols").join("Leaf.app.dSYM");
+    let dwarf = leaf_dsym(&bundle, "Leaf");
+
+    assert!(read(&binary).unwrap()[0].companion.is_none());
+
+    let companions = Companions::new(&[binary.clone(), bundle.clone()]);
+    let from_binary = read_with(&binary, &companions).unwrap();
+    assert_eq!(counts(&from_binary), complete());
+    assert!(
+        from_binary
+            .iter()
+            .all(|symbols| symbols.companion.as_ref() == Some(&dwarf))
+    );
+    let from_dsym = read_with(&bundle, &companions).unwrap();
+    assert_eq!(counts(&from_dsym), complete());
+    assert!(
+        from_dsym
+            .iter()
+            .all(|symbols| symbols.companion.as_ref() == Some(&binary))
+    );
+}

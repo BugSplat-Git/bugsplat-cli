@@ -134,6 +134,18 @@ impl Companions {
             .get(&name.to_lowercase())
             .map_or(&[], |paths| paths.as_slice())
     }
+
+    /// The `.dSYM` bundles among them, whatever they are named, sorted.
+    fn dsym_bundles(&self) -> Vec<&PathBuf> {
+        let mut bundles: Vec<&PathBuf> = self
+            .0
+            .values()
+            .flatten()
+            .filter(|path| is_dsym(path) && path.is_dir())
+            .collect();
+        bundles.sort();
+        bundles
+    }
 }
 
 /// The symbols in `path`: an ELF, Mach-O, PE or PDB file, or a `.dSYM` bundle.
@@ -331,7 +343,8 @@ fn same_mach_o<'d>(object: &Object, data: &'d [u8]) -> Option<Object<'d>> {
 /// binary next to the bundle (`libfoo.dylib.dSYM` → `libfoo.dylib`, `App.app.dSYM` →
 /// `App.app/Contents/MacOS/App`, `Foo.framework.dSYM` → `Foo.framework/Foo`), then the
 /// binaries among `companions`. For a binary, the DWARF files in the `.dSYM` next to it or
-/// next to the bundle it is in, then those among `companions`.
+/// next to the bundle it is in, then those among `companions`, then the DWARF files with its
+/// name in any `.dSYM` bundle among `companions` (`bin/Leaf` → `Leaf.app.dSYM`).
 fn mach_o_candidates(path: &Path, companions: &Companions) -> Vec<PathBuf> {
     let name = file_name(path);
     if let Some(bundle) = dsym_bundle(path) {
@@ -378,6 +391,19 @@ fn mach_o_candidates(path: &Path, companions: &Companions) -> Vec<PathBuf> {
             .iter()
             .filter(|candidate| dsym_bundle(candidate).is_some() && candidate.is_file())
             .cloned(),
+    );
+    candidates.extend(
+        companions
+            .dsym_bundles()
+            .into_iter()
+            .map(|bundle| {
+                bundle
+                    .join("Contents")
+                    .join("Resources")
+                    .join("DWARF")
+                    .join(&name)
+            })
+            .filter(|candidate| candidate.is_file()),
     );
     candidates
 }

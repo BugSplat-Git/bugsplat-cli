@@ -1,7 +1,8 @@
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use bugsplat_debugid::{DebugInfo, Slice};
+use bugsplat_debugid::{DebugInfo, ObjectKind, Slice, sym_file_name_for_module};
 use serde::Serialize;
 
 use crate::find::has_extension;
@@ -105,13 +106,53 @@ where
         });
     }
 
-    files
+    one_per_destination(files)
+}
+
+/// Files that are stored under the same module, debug id and name would overwrite each other on
+/// the symbol server or in a local copy: a `.sym` file is named after its module, so `full.sym`
+/// and `public.sym` dumped from one binary land on the same name. Keep the larger, which has the
+/// most symbols, as `symbols dump` does for the `.sym` files it generates.
+fn one_per_destination(files: Vec<SymbolFile>) -> Vec<SymbolFile> {
+    let mut kept: Vec<SymbolFile> = Vec::new();
+    let mut positions: HashMap<(String, String, String), usize> = HashMap::new();
+    for file in files {
+        if file.route != Route::SymbolServer {
+            kept.push(file);
+            continue;
+        }
+        let key = (
+            file.debug_id.to_lowercase(),
+            file.module_name.clone(),
+            file.name.clone(),
+        );
+        match positions.entry(key) {
+            Entry::Occupied(position) => {
+                let other = &mut kept[*position.get()];
+                if file.size > other.size {
+                    *other = file;
+                }
+            }
+            Entry::Vacant(position) => {
+                position.insert(kept.len());
+                kept.push(file);
+            }
+        }
+    }
+    kept
 }
 
 fn with_debug_info(info: DebugInfo) -> SymbolFile {
     let has_id = !info.debug_id.is_empty();
+    // Stack walkers look a .sym file up by its module's name, not by what the file is called:
+    // a dump_syms output named addon.sym is stored as addon.node.sym for module addon.node.
+    let name = if info.kind == ObjectKind::BreakpadSym && !info.module_name.is_empty() {
+        sym_file_name_for_module(&info.module_name)
+    } else {
+        file_name(&info.path)
+    };
     SymbolFile {
-        name: file_name(&info.path),
+        name,
         size: info
             .slice
             .map_or_else(|| file_size(&info.path), |slice| slice.size),
@@ -201,6 +242,77 @@ mod tests {
         assert_eq!(files[0].module_name, "app.pdb");
         assert_eq!(files[0].debug_id, "ABC1");
         assert_eq!(files[0].size, 5);
+    }
+
+    #[test]
+    fn a_sym_file_is_stored_under_the_name_its_module_calls_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [
+            write(dir.path(), "addon.sym", b"MODULE"),
+            write(dir.path(), "BsSndRpt.sym", b"MODULE"),
+            write(dir.path(), "renamed.sym", b"MODULE"),
+        ];
+        let files = plan(&paths, |path| {
+            let module = match file_name(path).as_str() {
+                "addon.sym" => "addon.node",
+                "BsSndRpt.sym" => "BsSndRpt.pdb",
+                _ => "libfoo.so.1",
+            };
+            Ok(vec![DebugInfo {
+                kind: ObjectKind::BreakpadSym,
+                ..info(path, module, "ABC1")
+            }])
+        });
+        let names: Vec<_> = files
+            .iter()
+            .map(|file| (file.module_name.as_str(), file.name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("addon.node", "addon.node.sym"),
+                ("BsSndRpt.pdb", "BsSndRpt.sym"),
+                ("libfoo.so.1", "libfoo.so.1.sym"),
+            ]
+        );
+    }
+
+    #[test]
+    fn sym_files_that_land_on_one_name_are_uploaded_once_keeping_the_larger() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [
+            write(dir.path(), "public.sym", b"MODULE"),
+            write(dir.path(), "full.sym", b"MODULE with every FUNC record"),
+            write(dir.path(), "other.sym", b"MODULE"),
+        ];
+        let files = plan(&paths, |path| {
+            let debug_id = if file_name(path) == "other.sym" {
+                "DEF2"
+            } else {
+                "ABC1"
+            };
+            Ok(vec![DebugInfo {
+                kind: ObjectKind::BreakpadSym,
+                ..info(path, "addon.node", debug_id)
+            }])
+        });
+        let kept: Vec<_> = files
+            .iter()
+            .map(|file| {
+                (
+                    file_name(&file.path),
+                    file.name.as_str(),
+                    file.debug_id.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("full.sym".to_string(), "addon.node.sym", "ABC1"),
+                ("other.sym".to_string(), "addon.node.sym", "DEF2"),
+            ]
+        );
     }
 
     #[test]

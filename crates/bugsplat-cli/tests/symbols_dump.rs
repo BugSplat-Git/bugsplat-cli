@@ -123,9 +123,9 @@ fn dump_writes_a_sym_file_for_each_format_that_symbols_info_reads_back() {
     let cases = [
         (
             "elfy/hello.elf",
-            "hello.sym",
+            "hello.elf.sym",
             "MODULE Linux x86_64 6F21FE85DDC71F4404C237310A56081F0 hello.elf",
-            ("6F21FE85DDC71F4404C237310A56081F0", "hello"),
+            ("6F21FE85DDC71F4404C237310A56081F0", "hello.elf"),
         ),
         (
             "macho-uuid/bugsplat-ios.app/bugsplat-ios",
@@ -228,9 +228,9 @@ fn dump_keeps_files_that_share_a_name_apart_by_debug_id() {
         [
             x86_64.clone(),
             arm64.clone(),
-            out.join("hello.sym"),
+            out.join("hello.elf.sym"),
             out.join("6F21FE85DDC71F4404C237310A56081F0")
-                .join("hello.sym"),
+                .join("hello.elf.sym"),
         ]
     );
     assert_eq!(
@@ -273,28 +273,29 @@ fn dump_does_not_replace_a_file_it_wrote_for_the_same_module() {
 
 #[test]
 fn dump_does_not_replace_a_binary_named_like_its_sym_file() {
+    // A PE's .sym file is named after its PDB, BsSndRpt.pdb, so this binary would be replaced.
     let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("hello.sym");
-    fs::copy(fixture("elfy/hello.elf"), &binary).unwrap();
+    let binary = dir.path().join("BsSndRpt.sym");
+    fs::copy(fixture("pdb-guid/bssndrpt.exe"), &binary).unwrap();
 
     let assert = bugsplat(dir.path())
-        .args(["symbols", "dump", "hello.sym"])
+        .args(["symbols", "dump", "BsSndRpt.sym"])
         .assert()
         .code(1);
     let err = stderr(&assert);
     assert!(err.contains("its .sym file would replace it"), "{err}");
     assert_eq!(
         fs::read(&binary).unwrap(),
-        fs::read(fixture("elfy/hello.elf")).unwrap()
+        fs::read(fixture("pdb-guid/bssndrpt.exe")).unwrap()
     );
 
     bugsplat(dir.path())
-        .args(["symbols", "dump", "hello.sym", "-o", "syms"])
+        .args(["symbols", "dump", "BsSndRpt.sym", "-o", "syms"])
         .assert()
         .success();
     assert_eq!(
-        first_line(&dir.path().join("syms").join("hello.sym")),
-        "MODULE Linux x86_64 6F21FE85DDC71F4404C237310A56081F0 hello.sym"
+        first_line(&dir.path().join("syms").join("BsSndRpt.sym")),
+        "MODULE windows x86 1B2C11749B0541AF95DA13C6186D83F41 BsSndRpt.pdb"
     );
 }
 
@@ -386,10 +387,10 @@ fn dump_converts_what_it_can_and_fails_for_the_rest() {
         .arg(dir.path().join("missing.dll"))
         .assert()
         .code(1);
-    assert!(stdout(&assert).contains("hello.sym"));
+    assert!(stdout(&assert).contains("hello.elf.sym"));
     let err = stderr(&assert);
     assert!(err.contains("2 of 3 files could not be converted"), "{err}");
-    assert!(dir.path().join("hello.sym").is_file());
+    assert!(dir.path().join("hello.elf.sym").is_file());
 
     bugsplat(dir.path())
         .args(["symbols", "dump"])

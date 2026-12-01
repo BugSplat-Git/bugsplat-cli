@@ -78,21 +78,58 @@ fn is_js_line_terminator(c: char) -> bool {
 }
 
 /// The module name BugSplat stores a `.sym` file under, given the name on its `MODULE` line.
-/// This is symbol-upload's `getNormalizedSymModuleName`: a trailing `.dSYM` or `.debug` is
-/// dropped; a name that ends in `.pdb` or `.dylib`, or contains `.so`, is then kept as it is;
-/// any other name is cut at its first dot.
+///
+/// Stack walkers look a module's symbols up as `<debug file>/<debug id>/<debug file>.sym`
+/// (Breakpad's `SimpleSymbolSupplier`, rust-minidump's `breakpad_sym_lookup`), and dump_syms
+/// writes that debug file on the `MODULE` line: the PDB on Windows, otherwise the binary's
+/// `DT_SONAME`, dylib install name or file name. So the name is kept as it is (`addon.node`,
+/// `libfoo.so.1`, `my_app.pdb`), except for lines that name a separate debug file instead of
+/// the binary: a trailing `.debug` is dropped (`libfoo.so.2.debug`), and so is a trailing `.dSYM`
+/// with the `.app` or `.framework` before it (node-dump-syms writes `App.app.dSYM` for `App`).
 pub fn normalize_sym_module_name(name: &str) -> String {
-    let mut name = name;
-    for extension in [".dsym", ".debug"] {
-        let cut = name.len().saturating_sub(extension.len());
-        if name.as_bytes()[cut..].eq_ignore_ascii_case(extension.as_bytes()) {
-            name = &name[..cut];
+    // Stack walkers use the last component of a path-bearing debug file (`C:\build\app.pdb`), as
+    // rust-minidump's `leafname` does. A drive letter counts as a separator.
+    let mut name = name.rsplit(['/', '\\', ':']).next().unwrap_or(name);
+    let mut bundle = false;
+    loop {
+        if let Some(stem) = strip_suffix_ignore_case(name, ".debug") {
+            name = stem;
+        } else if let Some(stem) = strip_suffix_ignore_case(name, ".dsym") {
+            name = stem;
+            bundle = true;
+        } else {
+            break;
         }
     }
-    if name.ends_with(".pdb") || name.contains(".so") || name.ends_with(".dylib") {
-        return name.to_string();
+    if bundle {
+        for extension in [".app", ".framework"] {
+            if let Some(stem) = strip_suffix_ignore_case(name, extension) {
+                name = stem;
+                break;
+            }
+        }
     }
-    name.split('.').next().unwrap_or_default().to_string()
+    // The name becomes a folder in --local-path and on the symbol server; it must not climb out.
+    if name == "." || name == ".." {
+        return String::new();
+    }
+    name.to_string()
+}
+
+/// The name of the `.sym` file stack walkers look for under `<module>/<debug id>/`, given the
+/// module name as `normalize_sym_module_name` returns it: a trailing `.pdb` is replaced by
+/// `.sym` (`my_app.pdb` → `my_app.sym`), and any other name gets `.sym` appended
+/// (`addon.node` → `addon.node.sym`).
+pub fn sym_file_name_for_module(module_name: &str) -> String {
+    match strip_suffix_ignore_case(module_name, ".pdb").filter(|stem| !stem.is_empty()) {
+        Some(stem) => format!("{stem}.sym"),
+        None => format!("{module_name}.sym"),
+    }
+}
+
+fn strip_suffix_ignore_case<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
+    let cut = name.len().checked_sub(suffix.len())?;
+    (name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(suffix)).then(|| &name[..cut])
 }
 
 #[cfg(test)]
@@ -102,23 +139,51 @@ mod tests {
     #[test]
     fn normalizes_module_names() {
         for (name, expected) in [
-            ("liba.dylib.dSYM", "liba.dylib"),
-            ("Electron.app.dSYM", "Electron"),
+            // Kept as dump_syms writes them: the name the minidump gives the module.
+            ("addon.node", "addon.node"),
+            ("hello.elf", "hello.elf"),
+            ("crasher.exe", "crasher.exe"),
             ("liba.so", "liba.so"),
             ("liba.so.0", "liba.so.0"),
-            ("windows.pdb", "windows.pdb"),
-            ("linux.so.2.debug", "linux.so.2"),
-            ("linux.debug", "linux"),
-            ("Electron Helper (GPU)", "Electron Helper (GPU)"),
             ("libc++_shared.so", "libc++_shared.so"),
             ("my.sound.dll", "my.sound.dll"),
-            ("crasher.exe", "crasher"),
-            ("WINDOWS.PDB", "WINDOWS"),
-            ("a.DSYM.debug", "a"),
+            ("windows.pdb", "windows.pdb"),
+            ("WINDOWS.PDB", "WINDOWS.PDB"),
+            ("Electron Helper (GPU)", "Electron Helper (GPU)"),
+            ("Electron Framework", "Electron Framework"),
+            // Separate debug files are named after the binary.
+            ("liba.dylib.dSYM", "liba.dylib"),
+            ("Electron.app.dSYM", "Electron"),
+            ("Foo.framework.dSYM", "Foo"),
+            ("linux.so.2.debug", "linux.so.2"),
+            ("linux.debug", "linux"),
             ("x.Debug", "x"),
+            ("a.app.DSYM.debug", "a"),
             ("", ""),
+            ("é.dSYM", "é"),
+            ("C:\\build\\app.pdb", "app.pdb"),
+            ("/home/ci/out/libfoo.so.1", "libfoo.so.1"),
+            ("C:app.pdb", "app.pdb"),
+            ("..", ""),
+            (".", ""),
+            ("../..", ""),
         ] {
             assert_eq!(normalize_sym_module_name(name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn names_sym_files_after_their_module() {
+        for (module, expected) in [
+            ("addon.node", "addon.node.sym"),
+            ("libfoo.so.1", "libfoo.so.1.sym"),
+            ("Electron Framework", "Electron Framework.sym"),
+            ("my_app.pdb", "my_app.sym"),
+            ("BugSplat.PDB", "BugSplat.sym"),
+            ("electron.exe.pdb", "electron.exe.sym"),
+            (".pdb", ".pdb.sym"),
+        ] {
+            assert_eq!(sym_file_name_for_module(module), expected, "{module}");
         }
     }
 

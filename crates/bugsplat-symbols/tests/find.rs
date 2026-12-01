@@ -544,6 +544,27 @@ fn the_order_of_the_forms_of_one_id_does_not_lose_matches() {
 }
 
 #[test]
+fn an_elf_build_id_that_reads_like_a_found_one_is_still_reported_missing() {
+    // Read as a GUID and an age, both ids are the same; as ELF build ids they are different
+    // builds, and only the 20-byte one is here.
+    let tree = Tree::new();
+    tree.symbol("20", ELF, "00112233445566778899AABBCCDDEEFF00000001");
+    let found = "00112233445566778899AABBCCDDEEFF00000001";
+    let other = "00112233445566778899AABBCCDDEEFF01";
+
+    for ids in [[found, other], [other, found]] {
+        let search = Search {
+            debug_ids: ids.iter().map(|id| id.to_string()).collect(),
+            ..tree.search()
+        };
+        let (result, _) = run(&search);
+
+        assert_eq!(tree.found(&result), ["20"], "{ids:?}");
+        assert_eq!(result.missing_ids, [other], "{ids:?}");
+    }
+}
+
+#[test]
 fn elf_and_pe_ids_that_are_not_guid_shaped_still_match_exactly() {
     let tree = Tree::new();
     tree.symbol("long", ELF, ELF_ID);

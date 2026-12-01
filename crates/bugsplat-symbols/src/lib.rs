@@ -286,6 +286,8 @@ struct IdForm {
     /// The Breakpad id the requested id would have if it were an ELF build id, which only
     /// a `.sym` file can have. An id written with dashes is a GUID, not a build id.
     elf_in_breakpad: Option<IdKey>,
+    /// Whether the requested id could be an ELF build id: whole bytes, without dashes.
+    elf_shaped: bool,
 }
 
 impl IdForm {
@@ -298,7 +300,17 @@ impl IdForm {
             } else {
                 IdKey::of_elf_in_breakpad(id)
             },
+            elf_shaped: !id.contains('-')
+                && bugsplat_debugid::normalize_id(id).len().is_multiple_of(2),
         }
+    }
+
+    /// Whether two requests with the same key are one id typed two ways. Two ELF-shaped ids
+    /// with different digits are different builds, although they read as the same GUID and
+    /// age (`…FF01` and `…FF00000001`), so each is looked for and reported on its own.
+    fn same_request(&self, other: &IdForm) -> bool {
+        self.key == other.key
+            && !(self.elf_shaped && other.elf_shaped && self.digits != other.digits)
     }
 
     fn matches(&self, info: &DebugInfo) -> bool {
@@ -342,7 +354,7 @@ impl Wanted {
             // one doesn't, such as an ELF file or its .sym, so every form is kept.
             match ids
                 .iter_mut()
-                .find(|known| known.forms.iter().any(|known| known.key == form.key))
+                .find(|known| known.forms.iter().all(|known| known.same_request(&form)))
             {
                 Some(known) if !known.forms.contains(&form) => known.forms.push(form),
                 Some(_) => {}

@@ -14,6 +14,10 @@ use crate::output::print_json;
 With no --debug-id or --name, every symbol file found is listed. With both, a file matching \
 either is reported. Exits with 1 when a requested id or name was not found.
 
+A UUID and its Breakpad form, the UUID followed by an age of 0, find the same files, so the id \
+BugSplat shows for a module finds its binary and dSYM as well as its .sym file. An ELF build id \
+and its Breakpad form find the same files too.
+
 Examples:
   bugsplat symbols find --debug-id E546B55B6D214E86871B40AC35CD0D461 --path ./build --path ~/symbols
   bugsplat symbols find --name myapp.pdb --path .
@@ -68,12 +72,21 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
     }
 }
 
+/// No debug id BugSplat stores is longer: a GUID and a 32-bit age, or the 20 bytes of an
+/// ELF build id that `elfy` keeps.
+const MAX_ID_DIGITS: usize = 40;
+
 fn search(args: Args) -> Result<Search, Error> {
     for id in &args.debug_ids {
         let normalized = bugsplat_debugid::normalize_id(id);
         if normalized.is_empty() || !normalized.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(Error::Usage(format!(
                 "`{id}` is not a debug id: expected hexadecimal digits, with or without dashes"
+            )));
+        }
+        if normalized.len() > MAX_ID_DIGITS {
+            return Err(Error::Usage(format!(
+                "`{id}` is not a debug id: expected at most {MAX_ID_DIGITS} hexadecimal digits"
             )));
         }
     }
@@ -205,6 +218,7 @@ mod tests {
                 module_name: module.to_string(),
                 debug_id: id.to_string(),
                 kind,
+                os: None,
                 arch: None,
                 slice: None,
             },
@@ -244,6 +258,33 @@ mod tests {
             .unwrap_err();
             assert_eq!(err.exit_code(), 2, "{id:?}");
         }
+    }
+
+    #[test]
+    fn a_debug_id_can_have_up_to_40_digits() {
+        for id in [
+            "abcd",
+            "5F3A1B2C1A000",
+            "F34251388089343D901F6FF4457147700",
+            "F3425138-8089-343D-901F-6FF445714770",
+            "85fe216fc7dd441f04c237310a56081fbf23c082",
+            "153A24FA-52FF-4C03-813A-890A535486B8-FFFFFFFF",
+        ] {
+            let search = search(Args {
+                debug_ids: vec![id.to_string()],
+                ..args()
+            });
+            assert!(search.is_ok(), "{id:?}");
+        }
+
+        let long = "85fe216fc7dd441f04c237310a56081fbf23c0820";
+        let err = search(Args {
+            debug_ids: vec![long.to_string()],
+            ..args()
+        })
+        .unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+        assert!(err.to_string().contains("at most 40"), "{err}");
     }
 
     #[test]

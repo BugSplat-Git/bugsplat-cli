@@ -1,9 +1,8 @@
-//! `bugsplat symbols find` from the outside. Checks that need real debug ids wait for
-//! `bugsplat_debugid::read` (https://github.com/BugSplat-Git/bugsplat-cli/issues/5); the
-//! search itself is tested in `bugsplat-symbols`.
+//! `bugsplat symbols find` from the outside. Checks that need real debug ids read the
+//! fixtures of `bugsplat-debugid`; the search itself is tested in `bugsplat-symbols`.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
 use predicates::prelude::*;
@@ -51,6 +50,33 @@ fn stdout_json(assert: &assert_cmd::assert::Assert) -> Value {
 
 fn path_arg(path: &Path) -> &str {
     path.to_str().unwrap()
+}
+
+fn fixture(relative: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../bugsplat-debugid/tests/fixtures")
+        .join(relative)
+}
+
+/// The paths `find --json` reported, relative to `root` when they are inside it.
+fn found_paths(json: &Value, root: &Path) -> Vec<String> {
+    json["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|found| {
+            let path = Path::new(found["path"].as_str().unwrap());
+            let path = path.strip_prefix(root).unwrap_or(path);
+            path.to_string_lossy().replace('\\', "/")
+        })
+        .collect()
+}
+
+/// A folder with a .sym file whose MODULE line has `id`.
+fn sym_tree(name: &str, line: &str) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(name), format!("{line}\nFILE 0 main.c\n")).unwrap();
+    dir
 }
 
 #[test]
@@ -154,6 +180,98 @@ fn json_lists_the_ids_and_names_that_were_not_found_and_exits_1() {
             "missingNames": ["myapp.pdb", "*.so"]
         })
     );
+}
+
+/// The dSYM fixture's UUID as `symbols info` prints it, and the Breakpad id its .sym has.
+const DSYM_UUID: &str = "ac15902fba2e31c18b29da51e889b321";
+const DSYM_BREAKPAD_ID: &str = "AC15902FBA2E31C18B29DA51E889B3210";
+
+#[test]
+fn a_uuid_and_its_breakpad_id_find_the_dsym_and_the_sym() {
+    let dsym = fixture("macho-uuid/bugsplat.app.dSYM");
+    let syms = sym_tree(
+        "bugsplat.sym",
+        &format!("MODULE mac x86_64 {DSYM_BREAKPAD_ID} bugsplat"),
+    );
+
+    for requested in [
+        DSYM_BREAKPAD_ID,
+        DSYM_UUID,
+        "AC15902F-BA2E-31C1-8B29-DA51E889B321",
+    ] {
+        let assert = find()
+            .args(["--json", "--quiet", "--debug-id", requested])
+            .args(["--path", path_arg(&dsym), "--path", path_arg(syms.path())])
+            .assert()
+            .success();
+        let json = stdout_json(&assert);
+
+        let mut paths = found_paths(&json, syms.path());
+        paths.sort();
+        assert_eq!(paths.len(), 2, "{requested}: {json}");
+        assert_eq!(paths[1], "bugsplat.sym", "{requested}");
+        assert!(
+            paths[0].ends_with("bugsplat.app.dSYM/Contents/Resources/DWARF/bugsplat"),
+            "{requested}: {json}"
+        );
+        for found in json["matches"].as_array().unwrap() {
+            assert_eq!(found["matchedIds"], json!([requested]));
+        }
+        assert_eq!(json["missingIds"], json!([]));
+    }
+}
+
+#[test]
+fn a_breakpad_id_with_another_age_is_not_found_and_is_listed_as_typed() {
+    let dsym = fixture("macho-uuid/bugsplat.app.dSYM");
+    let requested = "ac15902fba2e31c18b29da51e889b3211";
+    find()
+        .args(["--debug-id", requested, "--path", path_arg(&dsym)])
+        .assert()
+        .code(1)
+        .stdout(format!("Not found: debug id {requested}\n"))
+        .stderr(predicate::str::contains("1 debug id not found"));
+}
+
+#[test]
+fn an_elf_build_id_and_its_breakpad_id_find_the_binary_and_the_sym() {
+    let elf = fixture("elfy/hello.elf");
+    // The MODULE line dump_syms writes for hello.elf.
+    let syms = sym_tree(
+        "hello.elf.sym",
+        "MODULE Linux x86_64 6F21FE85DDC71F4404C237310A56081F0 hello.elf",
+    );
+
+    for requested in [
+        "85fe216fc7dd441f04c237310a56081fbf23c082",
+        "6F21FE85DDC71F4404C237310A56081F0",
+    ] {
+        let assert = find()
+            .args(["--json", "--quiet", "--debug-id", requested])
+            .args(["--path", path_arg(&elf), "--path", path_arg(syms.path())])
+            .assert()
+            .success();
+        let json = stdout_json(&assert);
+
+        let mut paths = found_paths(&json, syms.path());
+        paths.sort();
+        assert_eq!(paths.len(), 2, "{requested}: {json}");
+        assert!(paths[0].ends_with("hello.elf"), "{requested}: {json}");
+        assert_eq!(paths[1], "hello.elf.sym", "{requested}");
+    }
+}
+
+#[test]
+fn a_debug_id_longer_than_40_digits_is_a_usage_error() {
+    let id = "85fe216fc7dd441f04c237310a56081fbf23c0820";
+    find()
+        .args(["--debug-id", id])
+        .assert()
+        .code(2)
+        .stdout("")
+        .stderr(predicate::str::contains(format!(
+            "`{id}` is not a debug id: expected at most 40 hexadecimal digits"
+        )));
 }
 
 #[test]

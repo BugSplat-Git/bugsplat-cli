@@ -6,6 +6,7 @@
 
 mod data;
 mod elf;
+mod key;
 mod macho;
 mod pdb;
 mod pe;
@@ -20,6 +21,7 @@ use serde::Serialize;
 use crate::data::Data;
 use crate::sniff::Format;
 
+pub use crate::key::IdKey;
 pub use crate::sym::{normalize_sym_module_name, sym_file_name_for_module};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -51,6 +53,10 @@ pub struct DebugInfo {
     /// The id as BugSplat stores it. Empty when the file is a known kind without an id.
     pub debug_id: String,
     pub kind: ObjectKind,
+    /// The OS on a Breakpad `.sym` file's `MODULE` line, such as `Linux` or `windows`;
+    /// `None` for every other kind. It isn't part of the JSON output.
+    #[serde(skip)]
+    pub os: Option<String>,
     pub arch: Option<String>,
     /// Set for each object of a fat Mach-O file; `None` when the object is the whole file.
     pub slice: Option<Slice>,
@@ -140,7 +146,8 @@ pub fn kind_from_extension(path: &Path) -> Option<ObjectKind> {
         .map(|(_, kind)| *kind)
 }
 
-/// The form ids are compared in: uppercase, without dashes or surrounding space.
+/// An id as uppercase digits without dashes or surrounding space. Compare ids with
+/// [`IdKey`], which also treats a UUID and its Breakpad form as the same id.
 pub fn normalize_id(id: &str) -> String {
     id.trim()
         .chars()
@@ -162,6 +169,7 @@ fn read_file(path: &Path) -> Result<Vec<DebugInfo>> {
         module_name: file_name(path),
         debug_id,
         kind,
+        os: None,
         arch,
         slice: None,
     };
@@ -229,6 +237,7 @@ fn sym_object(path: &Path, module: sym::Module) -> DebugInfo {
         module_name: module.name,
         debug_id: module.id,
         kind: ObjectKind::BreakpadSym,
+        os: module.os,
         arch: module.arch,
         slice: None,
     }

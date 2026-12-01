@@ -175,6 +175,7 @@ fn parse(path: &Path) -> bugsplat_debugid::Result<Vec<DebugInfo>> {
                 module_name,
                 debug_id,
                 kind: *kind,
+                os: None,
                 slice: arch.as_ref().map(|_| Slice {
                     offset: 4096 * (index as u64 + 1),
                     size: 4096,
@@ -297,6 +298,332 @@ fn a_file_without_an_id_is_listed_but_matches_no_id() {
     let (result, _) = run(&search);
     assert!(result.matches.is_empty());
     assert_eq!(result.missing_ids, ["AAAA"]);
+}
+
+const UUID: &str = "f34251388089343d901f6ff445714770";
+const BREAKPAD_ID: &str = "F34251388089343D901F6FF4457147700";
+
+/// A dylib, its dSYM and its .sym, as https://github.com/BugSplat-Git/bugsplat-cli/issues/36
+/// describes them: the Mach-O files give the bare UUID, the .sym the Breakpad id.
+fn breakpad_tree() -> Tree {
+    let tree = Tree::new();
+    tree.symbol(
+        "build/libcrash.dylib",
+        MACHO,
+        &format!("{UUID} libcrash.dylib arm64"),
+    );
+    tree.symbol(
+        "build/libcrash.dylib.dSYM/Contents/Resources/DWARF/libcrash.dylib",
+        MACHO,
+        &format!("{UUID} libcrash.dylib arm64"),
+    );
+    tree.symbol(
+        "syms/libcrash.dylib.sym",
+        SYM,
+        &format!("{BREAKPAD_ID} libcrash.dylib"),
+    );
+    tree
+}
+
+#[test]
+fn a_uuid_and_its_breakpad_id_find_the_binary_the_dsym_and_the_sym() {
+    let tree = breakpad_tree();
+    for requested in [
+        BREAKPAD_ID,
+        "F34251388089343D901F6FF445714770",
+        "F3425138-8089-343D-901F-6FF445714770",
+        UUID,
+    ] {
+        let search = Search {
+            debug_ids: vec![requested.to_string()],
+            ..tree.search()
+        };
+        let (result, _) = run(&search);
+
+        assert_eq!(
+            tree.found(&result),
+            [
+                "build/libcrash.dylib",
+                "build/libcrash.dylib.dSYM/Contents/Resources/DWARF/libcrash.dylib",
+                "syms/libcrash.dylib.sym",
+            ],
+            "{requested}"
+        );
+        for found in &result.matches {
+            assert_eq!(found.matched_ids, [requested], "{requested}");
+        }
+        assert!(result.is_complete(), "{requested}");
+    }
+}
+
+#[test]
+fn a_breakpad_id_with_another_age_is_not_found_and_is_reported_as_typed() {
+    let tree = breakpad_tree();
+    let requested = "f34251388089343d901f6ff4457147701";
+    let search = Search {
+        debug_ids: vec![format!(" {requested} ")],
+        ..tree.search()
+    };
+    let (result, _) = run(&search);
+
+    assert!(result.matches.is_empty());
+    assert_eq!(result.missing_ids, [requested]);
+}
+
+#[test]
+fn a_pdb_age_tells_builds_apart() {
+    let tree = Tree::new();
+    tree.symbol("age1/myapp.pdb", PDB, PDB_ID);
+    tree.symbol("age2/myapp.pdb", PDB, "E546B55B6D214E86871B40AC35CD0D462");
+    tree.symbol("age0/myapp.pdb", PDB, "E546B55B6D214E86871B40AC35CD0D46");
+
+    let found = |id: &str| {
+        let search = Search {
+            debug_ids: vec![id.to_string()],
+            ..tree.search()
+        };
+        tree.found(&run(&search).0)
+    };
+
+    assert_eq!(found(PDB_ID), ["age1/myapp.pdb"]);
+    assert_eq!(
+        found("e546b55b-6d21-4e86-871b-40ac35cd0d46-2"),
+        ["age2/myapp.pdb"]
+    );
+    assert_eq!(
+        found("E546B55B6D214E86871B40AC35CD0D460"),
+        ["age0/myapp.pdb"]
+    );
+    assert_eq!(
+        found("E546B55B-6D21-4E86-871B-40AC35CD0D46"),
+        ["age0/myapp.pdb"]
+    );
+    assert!(found("E546B55B6D214E86871B40AC35CD0D463").is_empty());
+}
+
+#[test]
+fn the_forms_of_one_id_are_requested_once() {
+    let tree = breakpad_tree();
+    let search = Search {
+        debug_ids: vec![BREAKPAD_ID.to_string(), UUID.to_string()],
+        ..tree.search()
+    };
+    let (result, _) = run(&search);
+
+    assert_eq!(result.matches.len(), 3);
+    for found in &result.matches {
+        assert_eq!(found.matched_ids, [BREAKPAD_ID]);
+    }
+    assert!(result.is_complete());
+}
+
+/// hello.elf from the elfy fixtures: its id as `bugsplat_debugid::read` gives it, and the
+/// Breakpad id dump_syms writes on its MODULE line.
+const HELLO_ELF_ID: &str = "85fe216fc7dd441f04c237310a56081fbf23c082";
+const HELLO_BREAKPAD_ID: &str = "6F21FE85DDC71F4404C237310A56081F0";
+
+#[test]
+fn an_elf_build_id_and_its_breakpad_id_find_the_binary_and_the_sym() {
+    let tree = Tree::new();
+    tree.symbol("build/hello", ELF, HELLO_ELF_ID);
+    tree.symbol("syms/hello.sym", SYM, &format!("{HELLO_BREAKPAD_ID} hello"));
+    tree.symbol(
+        "build/other",
+        ELF,
+        "85fe216fc7dd441f04c237310a56081fbf23c083",
+    );
+
+    let found = |id: &str| {
+        let search = Search {
+            debug_ids: vec![id.to_string()],
+            ..tree.search()
+        };
+        let (result, _) = run(&search);
+        assert!(result.is_complete(), "{id}");
+        tree.found(&result)
+    };
+
+    assert_eq!(found(HELLO_ELF_ID), ["build/hello", "syms/hello.sym"]);
+    // The Breakpad id keeps only the first 16 bytes of the build id, so it can't tell
+    // apart two ELF files whose build ids differ only after that.
+    assert_eq!(
+        found(HELLO_BREAKPAD_ID),
+        ["build/hello", "build/other", "syms/hello.sym"]
+    );
+}
+
+#[test]
+fn elf_build_ids_of_different_lengths_do_not_match_each_other() {
+    // Read as a GUID and an age, each pair is the same id.
+    let tree = Tree::new();
+    tree.symbol("17", ELF, "00112233445566778899AABBCCDDEEFF01");
+    tree.symbol("20", ELF, "00112233445566778899AABBCCDDEEFF00000001");
+    tree.symbol("16", ELF, "00112233445566778899AABBCCDDEEFF");
+    tree.symbol("18", ELF, "00112233445566778899AABBCCDDEEFF0000");
+
+    let found = |id: &str| {
+        let search = Search {
+            debug_ids: vec![id.to_string()],
+            ..tree.search()
+        };
+        tree.found(&run(&search).0)
+    };
+
+    assert_eq!(found("00112233445566778899aabbccddeeff01"), ["17"]);
+    assert_eq!(found("00112233445566778899AABBCCDDEEFF00000001"), ["20"]);
+    assert_eq!(found("00112233445566778899AABBCCDDEEFF"), ["16"]);
+    assert_eq!(found("00112233445566778899AABBCCDDEEFF0000"), ["18"]);
+}
+
+#[test]
+fn an_id_with_dashes_is_not_read_as_an_elf_build_id() {
+    // A .sym whose id is its GUID's own ELF Breakpad form, with an age of 0.
+    let tree = Tree::new();
+    tree.symbol(
+        "windows.sym",
+        SYM,
+        "111111112222333344445555555555550 windows.pdb",
+    );
+    let search = Search {
+        debug_ids: vec!["11111111-2222-3333-4444-555555555555-10".to_string()],
+        ..tree.search()
+    };
+    let (result, _) = run(&search);
+
+    assert!(result.matches.is_empty());
+}
+
+#[test]
+fn only_a_sym_from_an_elf_platform_matches_the_elf_form_of_an_id() {
+    // Read as an ELF build id, the requested id's Breakpad form is the .sym files' id: the
+    // GUID's first three fields read the same either way round. Read as a GUID, it has an
+    // age of 2, so only a .sym that could come from an ELF file matches it.
+    let tree = Tree::new();
+    let module = |os: &str| format!("MODULE {os} x86_64 111111112222333344445555555555550 a\n");
+    for os in ["windows", "mac", "iOS", "Linux", "Android"] {
+        tree.write(&format!("{os}.sym"), module(os).as_bytes());
+    }
+    // A byte order mark before MODULE doesn't hide the OS.
+    tree.write(
+        "bom-windows.sym",
+        format!("\u{feff}{}", module("windows")).as_bytes(),
+    );
+    let search = Search {
+        debug_ids: vec!["1111111122223333444455555555555502".to_string()],
+        ..tree.search()
+    };
+    let result = find(&search, bugsplat_debugid::read).unwrap();
+
+    assert_eq!(tree.found(&result), ["Android.sym", "Linux.sym"]);
+}
+
+#[test]
+fn the_order_of_the_forms_of_one_id_does_not_lose_matches() {
+    let bare = "00112233445566778899AABBCCDDEEFF";
+    let with_age = "00112233445566778899AABBCCDDEEFF0";
+    let tree = Tree::new();
+    tree.symbol("build/lib.so", ELF, bare);
+    tree.symbol(
+        "syms/lib.so.sym",
+        SYM,
+        "33221100554477668899AABBCCDDEEFF0 lib.so",
+    );
+
+    for ids in [[with_age, bare], [bare, with_age]] {
+        let search = Search {
+            debug_ids: ids.iter().map(|id| id.to_string()).collect(),
+            ..tree.search()
+        };
+        let (result, _) = run(&search);
+
+        assert_eq!(
+            tree.found(&result),
+            ["build/lib.so", "syms/lib.so.sym"],
+            "{ids:?}"
+        );
+        for found in &result.matches {
+            assert_eq!(found.matched_ids, [ids[0]], "{ids:?}");
+        }
+        assert!(result.is_complete(), "{ids:?}");
+    }
+}
+
+#[test]
+fn an_elf_build_id_that_reads_like_a_found_one_is_still_reported_missing() {
+    // Read as a GUID and an age, both ids are the same; as ELF build ids they are different
+    // builds, and only the 20-byte one is here.
+    let tree = Tree::new();
+    tree.symbol("20", ELF, "00112233445566778899AABBCCDDEEFF00000001");
+    let found = "00112233445566778899AABBCCDDEEFF00000001";
+    let other = "00112233445566778899AABBCCDDEEFF01";
+
+    for ids in [[found, other], [other, found]] {
+        let search = Search {
+            debug_ids: ids.iter().map(|id| id.to_string()).collect(),
+            ..tree.search()
+        };
+        let (result, _) = run(&search);
+
+        assert_eq!(tree.found(&result), ["20"], "{ids:?}");
+        assert_eq!(result.missing_ids, [other], "{ids:?}");
+    }
+}
+
+#[test]
+fn elf_and_pe_ids_that_are_not_guid_shaped_still_match_exactly() {
+    let tree = Tree::new();
+    tree.symbol("long", ELF, ELF_ID);
+    tree.symbol("short", ELF, "0102030405060708");
+    tree.symbol("pe.exe", PE, "5F3A1B2C1A000");
+
+    let found = |id: &str| {
+        let search = Search {
+            debug_ids: vec![id.to_string()],
+            ..tree.search()
+        };
+        tree.found(&run(&search).0)
+    };
+
+    assert_eq!(found(&ELF_ID.to_lowercase()), ["long"]);
+    assert!(found(&ELF_ID[..40]).is_empty());
+    assert_eq!(found("0102030405060708"), ["short"]);
+    assert!(found("010203040506070800").is_empty());
+    assert_eq!(found("5f3a1b2c1a000"), ["pe.exe"]);
+    assert!(found("5F3A1B2C01A000").is_empty());
+}
+
+#[test]
+fn a_pe_id_padded_to_a_guid_matches_only_exactly() {
+    // A zero timestamp is padded to 32 digits before the image size, so the id is GUID
+    // shaped; read as a GUID and an age, the second request would be the same id.
+    let tree = Tree::new();
+    let zeros = "0".repeat(32);
+    tree.symbol("unityengine.dll", PE, &format!("{zeros}18000"));
+    let search = |id: String| Search {
+        debug_ids: vec![id],
+        ..tree.search()
+    };
+
+    assert_eq!(
+        tree.found(&run(&search(format!("{zeros}18000"))).0),
+        ["unityengine.dll"]
+    );
+    assert!(
+        tree.found(&run(&search(format!("{zeros}018000"))).0)
+            .is_empty()
+    );
+
+    // Requested together, each is still looked for on its own.
+    let (found, other) = (format!("{zeros}18000"), format!("{zeros}018000"));
+    for ids in [[&found, &other], [&other, &found]] {
+        let (result, _) = run(&Search {
+            debug_ids: ids.iter().map(|id| id.to_string()).collect(),
+            ..tree.search()
+        });
+        assert_eq!(tree.found(&result), ["unityengine.dll"], "{ids:?}");
+        assert_eq!(result.matches[0].matched_ids, [found.as_str()], "{ids:?}");
+        assert_eq!(result.missing_ids, [other.as_str()], "{ids:?}");
+    }
 }
 
 #[test]

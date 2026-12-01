@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use bugsplat_debugid::IdKey;
 use globset::{GlobBuilder, GlobMatcher};
 use ignore::{DirEntry, WalkBuilder, WalkState};
 use serde::Serialize;
@@ -36,7 +37,8 @@ pub const DEFAULT_IGNORED_DIRS: &[&str] = &[
 pub struct Search {
     /// Folders, files or bundles to search. Empty means the current folder.
     pub paths: Vec<PathBuf>,
-    /// Debug ids to match, in any case, with or without dashes.
+    /// Debug ids to match, in any case, with or without dashes. A UUID and its Breakpad form
+    /// match the same files, as do an ELF build id and its Breakpad form; see [`IdKey`].
     pub debug_ids: Vec<String>,
     /// File or module names to match, case-insensitively, with globs.
     pub names: Vec<String>,
@@ -264,7 +266,73 @@ struct Wanted {
 
 struct WantedId {
     requested: String,
-    normalized: String,
+    /// The requested id, and any later request with the same key, which is reported as
+    /// this one.
+    forms: Vec<IdForm>,
+}
+
+impl WantedId {
+    fn matches(&self, info: &DebugInfo) -> bool {
+        self.forms.iter().any(|form| form.matches(info))
+    }
+}
+
+#[derive(PartialEq)]
+struct IdForm {
+    key: IdKey,
+    /// ELF build ids compare as their digits: read as a GUID and an age, ids of different
+    /// lengths such as `…FF01` and `…FF00000001` would be the same.
+    digits: String,
+    /// The Breakpad id the requested id would have if it were an ELF build id, which only
+    /// a `.sym` file can have. An id written with dashes is a GUID, not a build id.
+    elf_in_breakpad: Option<IdKey>,
+}
+
+impl IdForm {
+    fn new(id: &str) -> Self {
+        Self {
+            key: IdKey::new(id),
+            digits: bugsplat_debugid::normalize_id(id),
+            elf_in_breakpad: if id.contains('-') {
+                None
+            } else {
+                IdKey::of_elf_in_breakpad(id)
+            },
+        }
+    }
+
+    /// Whether two requests with the same key are one id typed two ways: the same digits, or
+    /// a 32-digit UUID and its Breakpad id, which adds an age of `0`. Other ids whose digits
+    /// differ can be different files although they read as the same GUID and age, such as
+    /// ELF build ids `…FF01` and `…FF00000001`, or PE ids padded with zeros, so each is
+    /// looked for and reported on its own.
+    fn same_request(&self, other: &IdForm) -> bool {
+        let uuid_and_breakpad = |uuid: &IdForm, breakpad: &IdForm| {
+            uuid.digits.len() == 32 && !breakpad.digits.len().is_multiple_of(2)
+        };
+        self.key == other.key
+            && (self.digits == other.digits
+                || uuid_and_breakpad(self, other)
+                || uuid_and_breakpad(other, self))
+    }
+
+    fn matches(&self, info: &DebugInfo) -> bool {
+        match info.kind {
+            ObjectKind::Elf => {
+                self.digits == bugsplat_debugid::normalize_id(&info.debug_id)
+                    || IdKey::of_elf_in_breakpad(&info.debug_id).as_ref() == Some(&self.key)
+            }
+            ObjectKind::BreakpadSym => {
+                let key = IdKey::new(&info.debug_id);
+                self.key == key
+                    || (could_be_from_elf(info) && self.elf_in_breakpad.as_ref() == Some(&key))
+            }
+            // A PE id is a timestamp and an image size, not a GUID and an age: one padded to
+            // 32 digits would read as a GUID whose age absorbs the size's leading zeros.
+            ObjectKind::Pe => self.digits == bugsplat_debugid::normalize_id(&info.debug_id),
+            _ => self.key == IdKey::new(&info.debug_id),
+        }
+    }
 }
 
 struct WantedName {
@@ -272,16 +340,34 @@ struct WantedName {
     matcher: GlobMatcher,
 }
 
+/// Whether a `.sym` file could have been made from an ELF file. A PDB or Mach-O file's
+/// `.sym` names its OS `windows`, `mac` or `iOS`; any other OS, or none, could be an ELF
+/// platform such as Linux or Android.
+fn could_be_from_elf(info: &DebugInfo) -> bool {
+    !info.os.as_deref().is_some_and(|os| {
+        ["windows", "mac", "ios"]
+            .iter()
+            .any(|other| os.eq_ignore_ascii_case(other))
+    })
+}
+
 impl Wanted {
     fn new(search: &Search) -> Result<Self> {
         let mut ids: Vec<WantedId> = Vec::new();
         for id in &search.debug_ids {
-            let normalized = bugsplat_debugid::normalize_id(id);
-            if !ids.iter().any(|known| known.normalized == normalized) {
-                ids.push(WantedId {
+            let form = IdForm::new(id);
+            // Forms of one id are requested once, but a form can match files the first
+            // one doesn't, such as an ELF file or its .sym, so every form is kept.
+            match ids
+                .iter_mut()
+                .find(|known| known.forms.iter().all(|known| known.same_request(&form)))
+            {
+                Some(known) if !known.forms.contains(&form) => known.forms.push(form),
+                Some(_) => {}
+                None => ids.push(WantedId {
                     requested: id.trim().to_string(),
-                    normalized,
-                });
+                    forms: vec![form],
+                }),
             }
         }
 
@@ -312,11 +398,10 @@ impl Wanted {
     }
 
     fn check(&self, info: DebugInfo, bundle: Option<&Path>) -> Option<Match> {
-        let id = bugsplat_debugid::normalize_id(&info.debug_id);
         let matched_ids: Vec<String> = self
             .ids
             .iter()
-            .filter(|wanted| wanted.normalized == id)
+            .filter(|wanted| wanted.matches(&info))
             .map(|wanted| wanted.requested.clone())
             .collect();
 

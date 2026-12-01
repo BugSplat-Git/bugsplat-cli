@@ -22,7 +22,7 @@ use crate::data::Data;
 use crate::sniff::Format;
 
 pub use crate::key::IdKey;
-pub use crate::sym::normalize_sym_module_name;
+pub use crate::sym::{normalize_sym_module_name, sym_file_name_for_module};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]

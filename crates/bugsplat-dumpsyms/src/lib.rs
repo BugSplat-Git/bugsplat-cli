@@ -21,7 +21,7 @@ use dump_syms::platform::Platform;
 use symbolic::common::ByteView;
 use symbolic::debuginfo::pdb::PdbObject;
 use symbolic::debuginfo::pe::PeObject;
-use symbolic::debuginfo::{Archive, FileFormat, peek};
+use symbolic::debuginfo::{Archive, FileFormat, Object, peek};
 
 pub use crate::name::sym_file_name;
 
@@ -57,6 +57,9 @@ pub struct Symbols {
     /// The name the `.sym` file is uploaded under.
     pub file_name: String,
     pub module: Module,
+    /// The other half of the module, whose symbols are combined with these: the binary of a
+    /// debug file, or the debug file of a binary.
+    pub companion: Option<PathBuf>,
     info: ObjectInfo,
 }
 
@@ -66,6 +69,7 @@ impl fmt::Debug for Symbols {
             .field("source", &self.source)
             .field("file_name", &self.file_name)
             .field("module", &self.module)
+            .field("companion", &self.companion)
             .finish_non_exhaustive()
     }
 }
@@ -83,7 +87,7 @@ impl Symbols {
     /// is replaced, unless it is the file the symbols came from.
     pub fn write_to(&self, dir: &Path) -> Result<PathBuf> {
         let path = dir.join(&self.file_name);
-        // A binary can be named like its own .sym file: `hello.sym` converts to `hello.sym`.
+        // A binary can be named like its own .sym file: a PE `app.sym` whose PDB is `app.pdb`.
         if let (Ok(destination), Ok(source)) =
             (fs::canonicalize(&path), fs::canonicalize(&self.source))
             && destination == source
@@ -105,9 +109,10 @@ impl Symbols {
     }
 }
 
-/// Files being converted together, by name. A PE file's PDB and a PDB's binary are looked for
-/// among them as well as next to the file, so the two halves of a module pair up when a
-/// build keeps them in different folders.
+/// Files being converted together, by name. A PE file's PDB, a PDB's binary, a Mach-O
+/// binary's `.dSYM` bundle and a dSYM's binary are looked for among them as well as next to
+/// the file, so the two halves of a module pair up when a build keeps them in different
+/// folders.
 #[derive(Debug, Default)]
 pub struct Companions(HashMap<String, Vec<PathBuf>>);
 
@@ -129,19 +134,34 @@ impl Companions {
             .get(&name.to_lowercase())
             .map_or(&[], |paths| paths.as_slice())
     }
+
+    /// The `.dSYM` bundles among them, whatever they are named, sorted.
+    fn dsym_bundles(&self) -> Vec<&PathBuf> {
+        let mut bundles: Vec<&PathBuf> = self
+            .0
+            .values()
+            .flatten()
+            .filter(|path| is_dsym(path) && path.is_dir())
+            .collect();
+        bundles.sort();
+        bundles
+    }
 }
 
 /// The symbols in `path`: an ELF, Mach-O, PE or PDB file, or a `.dSYM` bundle.
 ///
 /// A fat Mach-O file yields one [`Symbols`] per architecture, and a bundle one per
-/// architecture of each file in its `Contents/Resources/DWARF` folder. A PE file is combined
-/// with its PDB, and a PDB with its `.dll` or `.exe`, when the other file is found on disk
-/// with the same debug id; the PE half is where the unwind data (`STACK CFI`) comes from.
+/// architecture of each file in its `Contents/Resources/DWARF` folder. A debug file is
+/// combined with its binary when the other half is found on disk with the same debug id: a PE
+/// file with its PDB and a PDB with its `.dll` or `.exe`, a Mach-O binary with its `.dSYM`
+/// and a dSYM with its binary, architecture by architecture. The functions and line numbers
+/// come from the debug file and the unwind data (`STACK CFI`) from the binary, and a stack
+/// walker needs both.
 pub fn read(path: &Path) -> Result<Vec<Symbols>> {
     read_with(path, &Companions::default())
 }
 
-/// [`read`], also looking for the other half of a PE and PDB pair among `companions`.
+/// [`read`], also looking for the other half of a module among `companions`.
 pub fn read_with(path: &Path, companions: &Companions) -> Result<Vec<Symbols>> {
     let metadata = fs::metadata(path).map_err(|source| io_error(path, source))?;
     if metadata.is_dir() {
@@ -151,20 +171,11 @@ pub fn read_with(path: &Path, companions: &Companions) -> Result<Vec<Symbols>> {
 }
 
 fn read_dsym(bundle: &Path, companions: &Companions) -> Result<Vec<Symbols>> {
-    let is_dsym = bundle
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("dsym"));
     let dwarf = bundle.join("Contents").join("Resources").join("DWARF");
-    if !is_dsym || !dwarf.is_dir() {
+    if !is_dsym(bundle) || !dwarf.is_dir() {
         return Err(Error::Unsupported(bundle.to_path_buf()));
     }
-    let mut files: Vec<PathBuf> = fs::read_dir(&dwarf)
-        .map_err(|source| io_error(&dwarf, source))?
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file() && !file_name(path).starts_with('.'))
-        .collect();
-    files.sort();
+    let files = dwarf_files(&dwarf).map_err(|source| io_error(&dwarf, source))?;
 
     let mut symbols = Vec::new();
     for file in &files {
@@ -195,94 +206,244 @@ fn read_file(path: &Path, companions: &Companions) -> Result<Vec<Symbols>> {
     }
     infos
         .into_iter()
-        .map(|info| {
+        .map(|(info, companion)| {
             let module = module_line(&info)
                 .ok_or_else(|| failed("dump_syms wrote no MODULE line".to_string()))?;
             Ok(Symbols {
                 source: path.to_path_buf(),
                 file_name: sym_file_name(&file_name(path), &module.name),
                 module,
+                companion,
                 info,
             })
         })
         .collect()
 }
 
-/// Empty when the file is not a kind `dump_syms` converts.
+/// The other half of a module, found on disk.
+struct Companion {
+    path: PathBuf,
+    /// The name the symbols give the file, which can differ from `path` in case.
+    name: String,
+    view: ByteView<'static>,
+}
+
+/// Empty when the file is not a kind `dump_syms` converts. Each object comes with the file
+/// its symbols were combined with, if any.
 fn object_infos(
     path: &Path,
     data: &[u8],
     companions: &Companions,
-) -> anyhow::Result<Vec<ObjectInfo>> {
+) -> anyhow::Result<Vec<(ObjectInfo, Option<PathBuf>)>> {
     let name = file_name(path);
     // Inline records are left out, as node-dump-syms leaves them out.
     let inlines = false;
+    let mac_info = |object: &Object, name: &str| {
+        ObjectInfo::from_object(object, name, None, None, Platform::Mac, None, inlines)
+    };
     Ok(match peek(data, true) {
-        FileFormat::Elf => vec![ObjectInfo::from_elf(
-            data,
-            &name,
-            Platform::Linux,
+        FileFormat::Elf => vec![(
+            ObjectInfo::from_elf(data, &name, Platform::Linux, None, inlines)?,
             None,
-            inlines,
-        )?],
+        )],
         FileFormat::MachO => {
             let archive = Archive::parse(data)?;
+            let candidates: Vec<Companion> = mach_o_candidates(path, companions)
+                .into_iter()
+                .filter_map(|candidate| {
+                    let view = ByteView::open(&candidate).ok()?;
+                    (peek(&view, true) == FileFormat::MachO).then(|| Companion {
+                        name: file_name(&candidate),
+                        path: candidate,
+                        view,
+                    })
+                })
+                .collect();
+            let is_debug_file = dsym_bundle(path).is_some();
             let mut infos = Vec::new();
             for object in archive.objects() {
-                infos.push(ObjectInfo::from_object(
-                    &object?,
-                    &name,
-                    None,
-                    None,
-                    Platform::Mac,
-                    None,
-                    inlines,
-                )?);
+                let object = object?;
+                let info = mac_info(&object, &name)?;
+                let partner = candidates.iter().find_map(|candidate| {
+                    same_mach_o(&object, &candidate.view).map(|other| (candidate, other))
+                });
+                infos.push(match partner {
+                    Some((candidate, other)) => {
+                        let other_info = mac_info(&other, &candidate.name)?;
+                        // `merge` keeps the side with more symbols and, on a tie, its second
+                        // argument; the binary's public symbols then fall inside the debug
+                        // file's functions and are dropped. The other way round, every
+                        // function is marked `m`, as if the linker had folded several into it.
+                        let (binary, debug) = if is_debug_file {
+                            (other_info, info)
+                        } else {
+                            (info, other_info)
+                        };
+                        (
+                            ObjectInfo::merge(binary, debug)?,
+                            Some(candidate.path.clone()),
+                        )
+                    }
+                    None => (info, None),
+                });
             }
             infos
         }
         FileFormat::Pe => {
             let pe = PeObject::parse(data)?;
             match find_pdb(path, &pe, companions) {
-                Some((pdb_name, pdb_view)) => vec![ObjectInfo::from_pdb(
-                    PdbObject::parse(&pdb_view)?,
-                    &pdb_name,
-                    Some(&name),
-                    Some(pe),
-                    None,
-                    inlines,
-                )?],
-                None => vec![ObjectInfo::from_pe(&name, pe)?],
+                Some(pdb) => vec![(
+                    ObjectInfo::from_pdb(
+                        PdbObject::parse(&pdb.view)?,
+                        &pdb.name,
+                        Some(&name),
+                        Some(pe),
+                        None,
+                        inlines,
+                    )?,
+                    Some(pdb.path),
+                )],
+                None => vec![(ObjectInfo::from_pe(&name, pe)?, None)],
             }
         }
         FileFormat::Pdb => {
             let pdb = PdbObject::parse(data)?;
             let pe = find_pe(path, &pdb, companions);
             let pe_object = match &pe {
-                Some((_, view)) => Some(PeObject::parse(view)?),
+                Some(pe) => Some(PeObject::parse(&pe.view)?),
                 None => None,
             };
-            vec![ObjectInfo::from_pdb(
-                pdb,
-                &name,
-                pe.as_ref().map(|(name, _)| name.as_str()),
-                pe_object,
-                None,
-                inlines,
-            )?]
+            vec![(
+                ObjectInfo::from_pdb(
+                    pdb,
+                    &name,
+                    pe.as_ref().map(|pe| pe.name.as_str()),
+                    pe_object,
+                    None,
+                    inlines,
+                )?,
+                pe.map(|pe| pe.path),
+            )]
         }
         _ => Vec::new(),
     })
 }
 
+/// The object in `data` with `object`'s debug id and architecture. One with another debug
+/// id belongs to a different build and is never combined.
+fn same_mach_o<'d>(object: &Object, data: &'d [u8]) -> Option<Object<'d>> {
+    let archive = Archive::parse(data).ok()?;
+    archive
+        .objects()
+        .filter_map(|other| other.ok())
+        .find(|other| other.debug_id() == object.debug_id() && other.arch() == object.arch())
+}
+
+/// Where the other half of a Mach-O module may be. For a DWARF file in a `.dSYM` bundle, the
+/// binary next to the bundle (`libfoo.dylib.dSYM` → `libfoo.dylib`, `App.app.dSYM` →
+/// `App.app/Contents/MacOS/App`, `Foo.framework.dSYM` → `Foo.framework/Foo`), then the
+/// binaries among `companions`. For a binary, the DWARF files in the `.dSYM` next to it or
+/// next to the bundle it is in, then those among `companions`, then the DWARF files with its
+/// name in any `.dSYM` bundle among `companions` (`bin/Leaf` → `Leaf.app.dSYM`).
+fn mach_o_candidates(path: &Path, companions: &Companions) -> Vec<PathBuf> {
+    let name = file_name(path);
+    if let Some(bundle) = dsym_bundle(path) {
+        let target = bundle.with_extension("");
+        let mut candidates = vec![
+            target.clone(),
+            target.join("Contents").join("MacOS").join(&name),
+            target.join(&name),
+            target.join("Versions").join("A").join(&name),
+        ];
+        candidates.extend(
+            companions
+                .named(&name)
+                .iter()
+                .filter(|candidate| dsym_bundle(candidate).is_none())
+                .cloned(),
+        );
+        return candidates
+            .into_iter()
+            .filter(|candidate| candidate.is_file())
+            .collect();
+    }
+
+    // The binary itself, or the `.app` or `.framework` folder up to three levels above it.
+    let bundles = path
+        .ancestors()
+        .take(4)
+        .enumerate()
+        .filter_map(|(depth, ancestor)| {
+            (depth == 0 || ancestor.extension().is_some())
+                .then(|| format!("{}.dSYM", file_name(ancestor)))
+                .map(|dsym| (ancestor.with_file_name(&dsym), dsym))
+        });
+    let mut candidates = Vec::new();
+    for (adjacent, dsym) in bundles {
+        candidates.extend(dsym_dwarf_files(&adjacent));
+        for selected in companions.named(&dsym) {
+            candidates.extend(dsym_dwarf_files(selected));
+        }
+    }
+    candidates.extend(
+        companions
+            .named(&name)
+            .iter()
+            .filter(|candidate| dsym_bundle(candidate).is_some() && candidate.is_file())
+            .cloned(),
+    );
+    candidates.extend(
+        companions
+            .dsym_bundles()
+            .into_iter()
+            .map(|bundle| {
+                bundle
+                    .join("Contents")
+                    .join("Resources")
+                    .join("DWARF")
+                    .join(&name)
+            })
+            .filter(|candidate| candidate.is_file()),
+    );
+    candidates
+}
+
+/// The `.dSYM` bundle a file is in, if it is a DWARF file in one.
+fn dsym_bundle(path: &Path) -> Option<&Path> {
+    let mut ancestors = path.ancestors().skip(1);
+    for folder in ["DWARF", "Resources", "Contents"] {
+        if file_name(ancestors.next()?) != folder {
+            return None;
+        }
+    }
+    ancestors.next().filter(|bundle| is_dsym(bundle))
+}
+
+fn is_dsym(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("dsym"))
+}
+
+/// The files in a `.dSYM` bundle's `Contents/Resources/DWARF` folder, sorted.
+fn dwarf_files(dwarf: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dwarf)?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && !file_name(path).starts_with('.'))
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
+/// [`dwarf_files`] of `bundle`; none when it is not a `.dSYM` bundle.
+fn dsym_dwarf_files(bundle: &Path) -> Vec<PathBuf> {
+    dwarf_files(&bundle.join("Contents").join("Resources").join("DWARF")).unwrap_or_default()
+}
+
 /// The PDB a PE file names in its debug directory: at the recorded path, which is where the
 /// linker wrote it on the build machine, next to the PE file, or among `companions`. One
 /// with another debug id belongs to a different build and is ignored.
-fn find_pdb(
-    pe_path: &Path,
-    pe: &PeObject,
-    companions: &Companions,
-) -> Option<(String, ByteView<'static>)> {
+fn find_pdb(pe_path: &Path, pe: &PeObject, companions: &Companions) -> Option<Companion> {
     let recorded = pe.debug_file_name()?;
     let recorded = if cfg!(windows) {
         recorded.into_owned()
@@ -301,9 +462,14 @@ fn find_pdb(
         .chain([pe_path.with_file_name(&name)])
         .chain(companions.named(&name).iter().cloned())
         .filter(|candidate| candidate.is_file())
-        .filter_map(|candidate| ByteView::open(candidate).ok())
-        .find(matches)
-        .map(|view| (name, view))
+        .find_map(|candidate| {
+            let view = ByteView::open(&candidate).ok()?;
+            matches(&view).then(|| Companion {
+                path: candidate,
+                name: name.clone(),
+                view,
+            })
+        })
 }
 
 /// The recorded path comes from inside the file being converted. On Windows, asking whether
@@ -319,11 +485,7 @@ fn is_on_local_drive(path: &Path) -> bool {
 }
 
 /// The `.dll` or `.exe` with a PDB's name and debug id, next to it or among `companions`.
-fn find_pe(
-    pdb_path: &Path,
-    pdb: &PdbObject,
-    companions: &Companions,
-) -> Option<(String, ByteView<'static>)> {
+fn find_pe(pdb_path: &Path, pdb: &PdbObject, companions: &Companions) -> Option<Companion> {
     let adjacent = ["dll", "exe"]
         .into_iter()
         .map(|extension| pdb_path.with_extension(extension));
@@ -338,7 +500,11 @@ fn find_pe(
             let view = ByteView::open(&candidate).ok()?;
             let matches = PeObject::test(&view)
                 && PeObject::parse(&view).is_ok_and(|pe| pe.debug_id() == pdb.debug_id());
-            matches.then(|| (file_name(&candidate), view))
+            matches.then(|| Companion {
+                name: file_name(&candidate),
+                path: candidate,
+                view,
+            })
         })
 }
 

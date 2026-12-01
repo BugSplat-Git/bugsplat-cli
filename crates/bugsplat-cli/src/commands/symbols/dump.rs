@@ -97,7 +97,7 @@ pub(super) fn dump_for_upload(
     for path in paths {
         let found = dump(path, &companions, |_| {
             folders += 1;
-            Ok(dir.join(folders.to_string()))
+            Ok(Some(dir.join(folders.to_string())))
         });
         match found {
             Ok(found) => {
@@ -167,36 +167,59 @@ fn one_per_module(dumped: Vec<Dumped>) -> Vec<Dumped> {
     kept
 }
 
+/// The input a written `.sym` file came from, and the files its symbols were read from.
+struct Written {
+    input: PathBuf,
+    files: Vec<PathBuf>,
+}
+
 /// Writes the `.sym` files of one input into `output`. A name that would land on a file this
 /// run already wrote, or that two architectures of the input share, goes in a folder named
 /// after its debug id instead, so the file keeps the name it has to be uploaded under.
-/// `written` maps each file written so far to the input it came from.
+/// `written` maps each file written so far to where it came from.
 fn dump_into(
     input: &Path,
     companions: &Companions,
     output: &Path,
-    written: &mut HashMap<PathBuf, PathBuf>,
+    written: &mut HashMap<PathBuf, Written>,
 ) -> Result<Vec<Dumped>, String> {
     dump(input, companions, |sym| {
         let key =
             |folder: &Path| PathBuf::from(fold_case(&folder.join(sym.file_name).to_string_lossy()));
+        let files = sym.files();
+        // A binary and its debug file given together: each was combined with the other, so
+        // the file written from the first is this one.
+        let same_files = |folder: &Path| {
+            written
+                .get(&key(folder))
+                .is_some_and(|earlier| earlier.files == files)
+        };
+        if sym.companion.is_some() && (same_files(output) || same_files(&output.join(sym.debug_id)))
+        {
+            return Ok(None);
+        }
         let mut folder = output.to_path_buf();
         if sym.shared || written.contains_key(&key(&folder)) {
             folder.push(sym.debug_id);
         }
-        // Same name and same debug id: the same module from another input, such as a dSYM
-        // and the binary it belongs to. Replacing the first file could swap full symbols for
-        // a stripped binary's.
+        // Same name and same debug id: the same module from another input. Replacing the
+        // first file could swap full symbols for a stripped binary's.
         if let Some(earlier) = written.get(&key(&folder)) {
             return Err(format!(
                 "{}: its {} would replace the one written from {}; convert them into different folders",
                 input.display(),
                 sym.file_name,
-                earlier.display()
+                earlier.input.display()
             ));
         }
-        written.insert(key(&folder), input.to_path_buf());
-        Ok(folder)
+        written.insert(
+            key(&folder),
+            Written {
+                input: input.to_path_buf(),
+                files,
+            },
+        );
+        Ok(Some(folder))
     })
 }
 
@@ -216,16 +239,35 @@ struct Pending<'a> {
     debug_id: &'a str,
     /// Another architecture of the same input has this file name too.
     shared: bool,
+    source: &'a Path,
+    /// The other half of the module, combined with `source`.
+    companion: Option<&'a Path>,
+}
+
+impl Pending<'_> {
+    /// The files the symbols were read from, in a form that compares equal however each was
+    /// named on the command line.
+    fn files(&self) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = [Some(self.source), self.companion]
+            .into_iter()
+            .flatten()
+            .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+            .collect();
+        files.sort();
+        files
+    }
 }
 
 #[cfg(feature = "dump-syms")]
 type Companions = bugsplat_dumpsyms::Companions;
 
+/// Writes the `.sym` files of `input` into the folders `folder` chooses for them; `None`
+/// leaves one out.
 #[cfg(feature = "dump-syms")]
 fn dump(
     input: &Path,
     companions: &Companions,
-    mut folder: impl FnMut(Pending) -> Result<PathBuf, String>,
+    mut folder: impl FnMut(Pending) -> Result<Option<PathBuf>, String>,
 ) -> Result<Vec<Dumped>, String> {
     let all = bugsplat_dumpsyms::read_with(input, companions).map_err(|error| error.to_string())?;
     let mut dumped = Vec::new();
@@ -233,11 +275,16 @@ fn dump(
         let same_name = |other: &&bugsplat_dumpsyms::Symbols| {
             fold_case(&other.file_name) == fold_case(&symbols.file_name)
         };
-        let folder = folder(Pending {
+        let Some(folder) = folder(Pending {
             file_name: &symbols.file_name,
             debug_id: &symbols.module.debug_id,
             shared: all.iter().filter(same_name).count() > 1,
-        })?;
+            source: &symbols.source,
+            companion: symbols.companion.as_deref(),
+        })?
+        else {
+            continue;
+        };
         let path = symbols
             .write_to(&folder)
             .map_err(|error| error.to_string())?;
@@ -273,7 +320,7 @@ impl Companions {
 fn dump(
     _: &Path,
     _: &Companions,
-    _: impl FnMut(Pending) -> Result<PathBuf, String>,
+    _: impl FnMut(Pending) -> Result<Option<PathBuf>, String>,
 ) -> Result<Vec<Dumped>, String> {
     Err(UNAVAILABLE.to_string())
 }

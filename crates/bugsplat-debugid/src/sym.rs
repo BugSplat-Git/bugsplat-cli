@@ -109,6 +109,10 @@ pub fn normalize_sym_module_name(name: &str) -> String {
             }
         }
     }
+    // The name becomes a folder in --local-path and on the symbol server; it must not climb out.
+    if name == "." || name == ".." {
+        return String::new();
+    }
     name.to_string()
 }
 
@@ -160,6 +164,9 @@ mod tests {
             ("C:\\build\\app.pdb", "app.pdb"),
             ("/home/ci/out/libfoo.so.1", "libfoo.so.1"),
             ("C:app.pdb", "app.pdb"),
+            ("..", ""),
+            (".", ""),
+            ("../..", ""),
         ] {
             assert_eq!(normalize_sym_module_name(name), expected, "{name}");
         }

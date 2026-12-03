@@ -1,0 +1,67 @@
+name: Verify Windows signatures
+
+# Called by v-release.yml (dist's `global-artifacts-jobs` in dist-workspace.toml) after the
+# builds. `host`, which creates the GitHub Release, waits for it and runs only if it passed.
+# dist skips signing silently on any host but x64 Windows, so this is what stops an unsigned
+# Windows executable from being released.
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Windows signatures
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: artifacts-build-local-*-pc-windows-*
+          path: distrib
+          merge-multiple: true
+      - name: Check every Windows executable's signature
+        shell: pwsh
+        env:
+          PLAN: ${{ inputs.plan }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = (ConvertFrom-Json $env:PLAN).artifacts.PSObject.Properties.Value |
+            Where-Object { $_.kind -eq 'executable-zip' -and ($_.target_triples -match 'windows') } |
+            ForEach-Object name
+          if (-not $archives) { throw 'The plan has no Windows archives' }
+
+          $failures = @()
+          foreach ($archive in $archives) {
+            $zip = Join-Path distrib $archive
+            if (-not (Test-Path -LiteralPath $zip)) { $failures += "missing archive: $archive"; continue }
+
+            # The checksum dist publishes has to be of the archive holding the signed executable.
+            $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+              $failures += "checksum mismatch: $archive"
+            }
+
+            $dir = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetFileNameWithoutExtension($archive))
+            Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+            $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object Extension -in '.exe', '.dll')
+            if (-not $files) { $failures += "no executable in $archive" }
+            foreach ($file in $files) {
+              $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+              # Artifact Signing certificates last three days; without a timestamp the signature expires with them.
+              $stamped = $null -ne $signature.TimeStamperCertificate
+              Write-Host "$archive/$($file.Name): $($signature.Status), timestamped: $stamped, signer: $($signature.SignerCertificate.Subject)"
+              if ($signature.Status -ne 'Valid' -or -not $stamped) {
+                $failures += "not validly signed and timestamped: $archive/$($file.Name)"
+              }
+            }
+          }
+          if ($failures) {
+            $failures | ForEach-Object { Write-Host "::error::$_" }
+            throw "$($failures.Count) problem(s) with the Windows signatures"
+          }

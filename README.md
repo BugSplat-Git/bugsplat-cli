@@ -8,7 +8,7 @@
 npm install -g @bugsplat/cli
 ```
 
-The package installs the `bugsplat` command on macOS, Linux and Windows, on x64 and arm64. It downloads the binary for your platform when you install it, and the `bugsplat` command starts that binary through Node.js, so you need Node.js 14.18 or later to install the package and to run `bugsplat`. On a machine without Node.js, download the binary for your platform from the [releases page](https://github.com/BugSplat-Git/bugsplat-cli/releases); it runs on its own.
+The package installs the `bugsplat` command on macOS and Linux, on x64 and arm64, and on Windows x64. Windows on Arm gets the x64 build, which Windows 11 runs under emulation. It downloads the binary for your platform when you install it, and the `bugsplat` command starts that binary through Node.js, so you need Node.js 14.18 or later to install the package and to run `bugsplat`. On a machine without Node.js, download the binary for your platform from the [releases page](https://github.com/BugSplat-Git/bugsplat-cli/releases); it runs on its own.
 
 `bugsplat --version` prints the version and the target the binary was built for, for example `bugsplat 0.1.0 (aarch64-apple-darwin)`.
 

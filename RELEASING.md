@@ -6,7 +6,7 @@ Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist
 
 ## What a release contains
 
-The release workflow builds `bugsplat` for six targets and attaches these files to a GitHub Release:
+The release workflow builds `bugsplat` for five targets and attaches these files to a GitHub Release:
 
 | File | Contents |
 | --- | --- |
@@ -14,11 +14,16 @@ The release workflow builds `bugsplat` for six targets and attaches these files 
 | `bugsplat-cli-x86_64-apple-darwin.tar.gz` | macOS on Intel |
 | `bugsplat-cli-x86_64-unknown-linux-musl.tar.gz` | Linux x64, statically linked |
 | `bugsplat-cli-aarch64-unknown-linux-musl.tar.gz` | Linux arm64, statically linked |
-| `bugsplat-cli-x86_64-pc-windows-msvc.zip` | Windows x64 |
-| `bugsplat-cli-aarch64-pc-windows-msvc.zip` | Windows arm64 |
+| `bugsplat-cli-x86_64-pc-windows-msvc.zip` | Windows x64, signed (see "Windows signing") |
 | `bugsplat-cli-npm-package.tar.gz` | The npm package `@bugsplat/cli` |
-| `bugsplat-cli-installer.sh`, `bugsplat-cli-installer.ps1` | Install scripts for a shell and for PowerShell |
+| `bugsplat-cli-installer.sh`, `bugsplat-cli-installer.ps1` | Install scripts for a shell and for PowerShell; the PowerShell script is signed |
 | `*.sha256`, `sha256.sum`, `source.tar.gz` | Checksums and the source |
+
+There is no Windows arm64 build, because dist cannot sign one (see "Windows signing"). On Windows on Arm:
+
+- the PowerShell installer and the npm package install the x64 build, which Windows 11 runs under emulation. Windows 10 on Arm cannot run x64 programs, so `bugsplat` installs there but does not start;
+- someone downloading by hand takes the x64 `.zip`;
+- the shell installer works in an x64 Git Bash, which is the usual one. In a native arm64 MSYS2 shell, where `uname -m` says `aarch64`, it stops with `there isn't a download for your platform aarch64-pc-windows-gnu`. dist has no setting that changes this.
 
 The Linux binaries are statically linked, so the same file runs on glibc distributions and on Alpine. `bugsplat` verifies HTTPS connections with the CA certificates installed on the system. An image without them, such as `node:22-slim`, needs the `ca-certificates` package, or every command that talks to BugSplat fails with `No CA certificates were loaded from the system`.
 
@@ -43,7 +48,8 @@ A machine without Node.js can use the archive for its platform from the GitHub R
 
 The "Build release artifacts" workflow (`.github/workflows/build-artifacts.yml`) builds everything in the table above and keeps the files as workflow artifacts for seven days. It never creates a tag, a GitHub Release, or a package. The workflow also:
 
-- runs `.github/scripts/smoke-test.sh` on each binary on a runner of its own platform: `bugsplat --version`, `bugsplat symbols info` on committed PDB, PE, ELF and dSYM fixtures, `bugsplat symbols dump` on the ELF fixture, and `whoami` and `logout` against a session in the file token store. On the runner, the script also checks the operating system's credential store: that the macOS keychain and the Windows Credential Manager answer, and that `whoami` and `logout` use the session file on a Linux machine with no Secret Service. Storing a session needs `bugsplat login`, so the script does not cover it;
+- builds the Windows binary unsigned, because it has no signing access: it deletes `[dist.azure-windows-sign]` from its copy of `dist-workspace.toml` and builds with `--allow-dirty`;
+- runs `.github/scripts/smoke-test.sh` on each binary on a runner of its own platform, and on the x64 Windows binary on a Windows on Arm runner as well: `bugsplat --version`, `bugsplat symbols info` on committed PDB, PE, ELF and dSYM fixtures, `bugsplat symbols dump` on the ELF fixture, and `whoami` and `logout` against a session in the file token store. On the runner, the script also checks the operating system's credential store: that the macOS keychain and the Windows Credential Manager answer, and that `whoami` and `logout` use the session file on a Linux machine with no Secret Service. Storing a session needs `bugsplat login`, so the script does not cover it;
 - checks with `.github/scripts/linux-container-test.sh` that each Linux binary has no loader and no shared library, then runs it in an Alpine container and in a Debian slim container with no network: `bugsplat --version`, `symbols info`, and `symbols dump` on the ELF fixture, on an ELF file with a Swift symbol, on the image's shell and on `bugsplat` itself;
 - installs the generated npm package into a temporary project with `.github/scripts/npm-package-test.sh` and runs `bugsplat --version` through it. The script points the package's download URL at the archives the run just built, because the GitHub Release does not exist yet.
 
@@ -54,7 +60,7 @@ gh workflow run build-artifacts.yml --ref main
 gh run watch
 ```
 
-The workflow does not run for pull requests. GitHub bills macOS minutes at 10 times and Windows minutes at 2 times the Linux rate in a private repository, and one run uses two macOS runners and two Windows runners.
+The workflow does not run for pull requests. GitHub bills macOS minutes at 10 times and Windows minutes at 2 times the Linux rate in a private repository, and one run uses two macOS runners and two Windows runners (one x64, one arm64).
 
 You can run both scripts on your own machine after `dist build`:
 
@@ -79,7 +85,7 @@ The two Linux targets are built in a container of [rust-musl-cross](https://gith
 | `aarch64-unknown-linux-musl` | `ghcr.io/rust-cross/rust-musl-cross:aarch64-musl` | `sha256:02e790506c5f15a533bc05b3af8719b16a8a2314480f6f0fdc0166432035d9b4` |
 
 - The digest pins the image, so a build uses these exact files until someone changes the digest. Each digest names an image index that covers x64 and arm64 runners.
-- The image is built by the rust-musl-cross project, not by us or by GitHub. Its maintainer also publishes `messense/cargo-xwin`, the image dist uses to build Windows arm64, and `cargo-zigbuild`.
+- The image is built by the rust-musl-cross project, not by us or by GitHub. Its maintainer also publishes `messense/cargo-xwin` and `cargo-zigbuild`.
 - The build takes its C and C++ compilers, its linker, `libstdc++` and the Ubuntu 22.04 userland from the image. Rust still comes from `rust-toolchain.toml`: `rustup` in the image installs that version.
 - The same images are on Docker Hub as `messense/rust-musl-cross`, with the same digests.
 
@@ -106,6 +112,7 @@ Each of these needs a person with access we do not give to automation.
 2. **Choose who publishes to npm.** That person needs permission to publish packages in the `@bugsplat` organization on npmjs.com. See "Publishing to npm".
 3. **Agree on the version.** `Cargo.toml` says `0.1.0`.
 4. **Sign the macOS binaries.** See "macOS signing and notarization". The certificate has to come from our Apple Developer account.
+5. **Set up Windows signing.** See "Windows signing". Until it is set up, every tagged release fails before it publishes anything.
 
 ## Publishing to npm
 
@@ -186,6 +193,49 @@ xcrun notarytool submit bugsplat.zip --key AuthKey.p8 --key-id <key id> --issuer
 
 Notarization records the signed binary with Apple and does not change the file, so you can do it after the release is out. A bare binary cannot carry a stapled ticket, so macOS looks the notarization up online the first time the binary runs. We have not run these commands.
 
+## Windows signing
+
+### What the release does
+
+The release signs `bugsplat.exe` and the PowerShell installer with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/) through dist's own support for it (`[dist.azure-windows-sign]` in `dist-workspace.toml`, documented in [dist's Windows signing guide](https://axodotdev.github.io/cargo-dist/book/supplychain-security/signing/windows.html)). Signing in to Azure uses OpenID Connect, so no client secret or password is stored anywhere. In `v-release.yml`:
+
+1. `build-local-artifacts` signs the Windows `bugsplat.exe` right after `cargo build` and before dist zips it and writes its `.sha256`. The archive, its checksum, and `sha256.sum` all describe the signed file. The installers and the npm package download that archive and embed no checksums.
+2. `custom-verify-windows-signatures` (`.github/workflows/verify-windows-signatures.yml`) unzips every Windows archive in the plan and fails unless each `.exe` and `.dll` has a `Valid` Authenticode signature with a timestamp and matches its `.sha256`. dist skips signing silently on any host but x64 Windows, so this check is what stops an unsigned build.
+3. `sign-artifacts` signs `bugsplat-cli-installer.ps1` after `build-global-artifacts`. The installers have no checksums, so nothing else changes.
+4. `host`, which creates the GitHub Release, runs only if all three succeeded. Nothing is published before signing and the check have passed.
+
+dist signs only on x64 Windows and refuses to configure signing while any other Windows target is listed. That is why there is no Windows arm64 build (see "What a release contains").
+
+### One-time setup
+
+1. **Azure.** Create an Artifact Signing account, complete identity validation, and create a **Public Trust** certificate profile. A Public Trust Test profile's signatures are not trusted by Windows, so step 2 above fails with them.
+2. **Identity.** Create an app registration (or user-assigned managed identity) and add a federated credential for GitHub Actions with the subject `repo:BugSplat-Git/bugsplat-cli:environment:release`. A tag cannot be matched with a wildcard, which is why the release uses an environment.
+3. **Role.** Assign the identity the **Artifact Signing Certificate Profile Signer** role on the certificate profile (or the signing account).
+4. **GitHub environment.** Create an environment named `release`. Under deployment branches and tags, allow only tags matching `v*`. Do not add a required reviewer: dist puts every build job, all five targets, in this environment, so a reviewer would have to approve each one.
+5. **Environment secrets** in `release` (dist's workflow reads them from `secrets`, not `vars`). They identify the identity and are not credentials:
+
+   | Secret | Value |
+   | --- | --- |
+   | `AZURE_CLIENT_ID` | The app registration's (or managed identity's) client ID |
+   | `AZURE_TENANT_ID` | The Azure tenant ID |
+   | `AZURE_SUBSCRIPTION_ID` | The subscription that holds the signing account |
+
+6. **dist-workspace.toml.** Replace the three placeholders under `[dist.azure-windows-sign]` with the account's endpoint (for example `https://eus.codesigning.azure.net/`), the signing account name and the certificate profile name. dist reads them only from that file. They are not secrets. Changing them does not change `v-release.yml`, so `dist generate` is not needed.
+
+Until all of this is in place, a tagged release fails before `host`: at the Azure login if the secrets or the federated credential are missing, and at signing if the placeholders are still there (their endpoint ends in `.invalid`, which never resolves). Pull requests never run the release workflow. "Build release artifacts" builds unsigned and needs none of it.
+
+### Check a signed build
+
+On Windows, after unzipping a release archive:
+
+```powershell
+Get-AuthenticodeSignature .\bugsplat.exe | Format-List Status, SignerCertificate, TimeStamperCertificate
+```
+
+`Status` has to be `Valid` and `TimeStamperCertificate` must not be empty. Artifact Signing certificates last three days, so an untimestamped signature stops validating soon after the release.
+
+We have not signed a build, because the signing account is not set up. Everything in this section comes from dist 0.34.0's source, `dist generate`, and a local run of the check against signed and unsigned executables.
+
 ## Release checklist
 
 1. **Set the version.** Change `version` under `[workspace.package]` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge the change to `main` through a pull request. The tag has to match this version.
@@ -199,7 +249,7 @@ Notarization records the signed binary with Apple and does not change the file, 
    git push origin v0.1.0
    ```
 
-5. **Watch the Release workflow** with `gh run watch`. It builds the six targets and creates the GitHub Release.
+5. **Watch the Release workflow** with `gh run watch`. It builds the five targets, signs and checks the Windows files, and creates the GitHub Release.
 6. **Check the GitHub Release.** It has the files listed under "What a release contains".
 7. **Publish the npm package** with the two commands under "Publishing to npm", then check it in an empty folder:
 
@@ -210,7 +260,7 @@ Notarization records the signed binary with Apple and does not change the file, 
    ```
 
    `bugsplat --version` prints the version and the target, for example `bugsplat 0.1.0 (aarch64-apple-darwin)`. Repeat on Windows and on Linux.
-8. **Check the macOS signature** with the two `codesign` commands above, on the binary npm installed: `node_modules/@bugsplat/cli/node_modules/.bin_real/bugsplat`.
+8. **Check the macOS signature** with the two `codesign` commands above, on the binary npm installed: `node_modules/@bugsplat/cli/node_modules/.bin_real/bugsplat`. On Windows, check `bugsplat.exe` in the same folder with `Get-AuthenticodeSignature` (see "Windows signing").
 9. **Sign in with the released binary** on macOS: `bugsplat login`, then `bugsplat whoami`. After the next release, upgrade and run `bugsplat whoami` again. macOS should not ask for your password.
 
 npm never lets a version number be reused, so a release that published a broken package needs a new patch version.

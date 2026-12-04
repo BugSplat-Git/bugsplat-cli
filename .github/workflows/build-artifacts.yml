@@ -84,8 +84,18 @@ jobs:
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
+      # The release signs the Windows build inside `dist build`, and this workflow has no signing
+      # access. Without the table dist builds unsigned; --allow-dirty stops it rejecting
+      # v-release.yml, which no longer matches the edited config.
+      - name: Turn off Windows signing
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          # \r? because Git on a Windows runner may check the file out with CRLF line endings.
+          sed -i '/^\[dist\.azure-windows-sign\]\r\?$/,/^\r\?$/d' dist-workspace.toml
+          ! grep -q azure-windows-sign dist-workspace.toml
       - name: Build artifacts
-        run: dist build --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+        run: dist build ${{ runner.os == 'Windows' && '--allow-dirty' || '' }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
       - id: dist
         name: List what was built
         shell: bash
@@ -101,9 +111,7 @@ jobs:
             ${{ steps.dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}
           retention-days: 7
-      # Windows arm64 is cross-built in a Linux container, which can't run its result.
       - name: Smoke test
-        if: ${{ matrix.targets[0] != 'aarch64-pc-windows-msvc' }}
         shell: bash
         env:
           TARGET: ${{ matrix.targets[0] }}
@@ -139,8 +147,10 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: .github/scripts/linux-container-test.sh "target/distrib/bugsplat-cli-$TARGET.tar.gz" "$TARGET" alpine:latest debian:stable-slim
 
-  smoke-windows-arm64:
-    name: Smoke test (aarch64-pc-windows-msvc)
+  # There is no Windows arm64 build, because dist can't sign one. The installers and the npm
+  # package give Windows on Arm the x64 build, which runs under emulation.
+  smoke-windows-on-arm:
+    name: Smoke test (x86_64-pc-windows-msvc on Windows on Arm)
     needs: build
     runs-on: windows-11-arm
     timeout-minutes: 10
@@ -150,10 +160,10 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: artifacts-build-local-aarch64-pc-windows-msvc
+          name: artifacts-build-local-x86_64-pc-windows-msvc
           path: target/distrib/
       - shell: bash
-        run: .github/scripts/smoke-test.sh target/distrib/bugsplat-cli-aarch64-pc-windows-msvc.zip aarch64-pc-windows-msvc
+        run: .github/scripts/smoke-test.sh target/distrib/bugsplat-cli-x86_64-pc-windows-msvc.zip x86_64-pc-windows-msvc
 
   global:
     name: Installers and npm package

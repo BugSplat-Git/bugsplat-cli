@@ -45,7 +45,7 @@ for image in "$@"; do
       $bugsplat symbols info /fixtures/elfy/hello.elf | grep -F 85fe216fc7dd441f04c237310a56081fbf23c082
 
       $bugsplat symbols dump --output /tmp/sym /fixtures/elfy/hello.elf
-      head -n 1 /tmp/sym/hello.sym | grep -Fx "MODULE Linux x86_64 6F21FE85DDC71F4404C237310A56081F0 hello.elf"
+      head -n 1 /tmp/sym/hello.elf.sym | grep -Fx "MODULE Linux x86_64 6F21FE85DDC71F4404C237310A56081F0 hello.elf"
 
       $bugsplat symbols dump --output /tmp/sym /elf/libswift.so
       grep -E "^PUBLIC .* greet\(\)$" /tmp/sym/libswift.so.sym

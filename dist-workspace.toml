@@ -60,12 +60,12 @@ container = { image = "ghcr.io/rust-cross/rust-musl-cross:aarch64-musl@sha256:02
 
 # Azure Artifact Signing signs the Windows executable as dist builds it, before it is archived
 # and checksummed, and the PowerShell installer. Setup is in RELEASING.md. dist reads these
-# three values only from here. The placeholders fail the release at signing: `.invalid` never
-# resolves. Replace them with the values from the Artifact Signing account in the Azure portal.
+# three values only from here. They are the Artifact Signing account's endpoint, name and
+# certificate profile; none of them is a secret.
 [dist.azure-windows-sign]
-endpoint = "https://replace-with-artifact-signing-endpoint.invalid/"
-account-name = "REPLACE-WITH-ARTIFACT-SIGNING-ACCOUNT"
-certificate-profile-name = "REPLACE-WITH-CERTIFICATE-PROFILE"
+endpoint = "https://eus.codesigning.azure.net/"
+account-name = "bugsplat-signing"
+certificate-profile-name = "bugsplat-public"
 
 # `dist generate` writes these commits into the release workflow. Dependabot skips that file
 # (.github/dependabot.yml) because dist refuses to release when it differs from what it generates.

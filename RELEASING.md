@@ -220,9 +220,9 @@ dist signs only on x64 Windows and refuses to configure signing while any other 
    | `AZURE_TENANT_ID` | The Azure tenant ID |
    | `AZURE_SUBSCRIPTION_ID` | The subscription that holds the signing account |
 
-6. **dist-workspace.toml.** Replace the three placeholders under `[dist.azure-windows-sign]` with the account's endpoint (for example `https://eus.codesigning.azure.net/`), the signing account name and the certificate profile name. dist reads them only from that file. They are not secrets. Changing them does not change `v-release.yml`, so `dist generate` is not needed.
+6. **dist-workspace.toml.** `[dist.azure-windows-sign]` holds the account's endpoint, the signing account name and the certificate profile name. dist reads them only from that file. They are not secrets. Changing them does not change `v-release.yml`, so `dist generate` is not needed.
 
-Until all of this is in place, a tagged release fails before `host`: at the Azure login if the secrets or the federated credential are missing, and at signing if the placeholders are still there (their endpoint ends in `.invalid`, which never resolves). Pull requests never run the release workflow. "Build release artifacts" builds unsigned and needs none of it.
+Until all of this is in place, a tagged release fails before `host`: at the Azure login if the secrets or the federated credential are missing. Pull requests never run the release workflow. "Build release artifacts" builds unsigned and needs none of it.
 
 ### Check a signed build
 

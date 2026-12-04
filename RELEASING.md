@@ -209,7 +209,7 @@ dist signs only on x64 Windows and refuses to configure signing while any other 
 ### One-time setup
 
 1. **Azure.** Create an Artifact Signing account, complete identity validation, and create a **Public Trust** certificate profile. A Public Trust Test profile's signatures are not trusted by Windows, so step 2 above fails with them.
-2. **Identity.** Create an app registration (or user-assigned managed identity) and add a federated credential for GitHub Actions with the subject `repo:BugSplat-Git/bugsplat-cli:environment:release`. A tag cannot be matched with a wildcard, which is why the release uses an environment.
+2. **Identity.** Create an app registration (or user-assigned managed identity) and add a federated credential for GitHub Actions with the subject `repo:BugSplat-Git@29414410/bugsplat-cli@1470354397:environment:release`. A tag cannot be matched with a wildcard, which is why the release uses an environment.
 3. **Role.** Assign the identity the **Artifact Signing Certificate Profile Signer** role on the certificate profile (or the signing account).
 4. **GitHub environment.** Create an environment named `release`. Under deployment branches and tags, allow only tags matching `v*`. Do not add a required reviewer: dist puts every build job, all five targets, in this environment, so a reviewer would have to approve each one.
 5. **Environment secrets** in `release` (dist's workflow reads them from `secrets`, not `vars`). They identify the identity and are not credentials:

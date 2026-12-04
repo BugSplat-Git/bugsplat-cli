@@ -1,6 +1,6 @@
 # Releasing the BugSplat CLI
 
-Nothing has been released yet. The repository is private, no tag exists, and no package has been published. This page lists what a release does, what has to be in place before the first one, and the steps for each release.
+The first release was v0.1.0, and `@bugsplat/cli` is on npm. v0.2.0 is the first release with a signed Windows executable. This page lists what a release does, what had to be in place before the first one, and the steps for each release.
 
 Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. Pushing a tag such as `v0.1.0` runs `.github/workflows/v-release.yml`, which dist generates. That workflow is the only thing in the repository that creates a GitHub Release or publishes a package.
 

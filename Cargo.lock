@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "bugsplat-core",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs 7.0.0",
  "reqwest",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-debugid"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "debugid",
  "object",
@@ -453,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-dumpsyms"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bugsplat-debugid",
@@ -465,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-mcp-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bugsplat-core",
  "reqwest",
@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-symbols"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bugsplat-debugid",
  "globset",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-upload"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bugsplat-core",
  "bugsplat-debugid",

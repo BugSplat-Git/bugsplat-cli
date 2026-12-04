@@ -37,9 +37,10 @@ pub struct SymbolFile {
 
 /// Decides how each path is uploaded. `reader` is `bugsplat_debugid::read`, or a fake in tests.
 ///
-/// A file with a debug id goes to the symbol server, one upload per architecture. Without one,
-/// source maps, `.sym` files, Unity `LineNumberMappings*.json` and `.zip` files go through the
-/// versions endpoint, and anything else is skipped.
+/// A file with a debug id goes to the symbol server, one upload per architecture. So does a
+/// WebAssembly name map or source map, under the build id of the `.wasm` beside it. Without an
+/// id, source maps, `.sym` files, Unity `LineNumberMappings*.json`, WebAssembly name maps and
+/// `.zip` files go through the versions endpoint, and anything else is skipped.
 pub fn plan<R>(paths: &[PathBuf], reader: R) -> Vec<SymbolFile>
 where
     R: Fn(&Path) -> bugsplat_debugid::Result<Vec<DebugInfo>>,
@@ -82,7 +83,25 @@ where
             && (is_zip
                 || has_extension(path, "map")
                 || has_extension(path, "sym")
-                || is_unity_line_number_mappings(&file_name));
+                || is_unity_line_number_mappings(&file_name)
+                || is_wasm_name_map(&file_name));
+        if legacy
+            && !is_zip
+            && let Some(module) = wasm_module(path, &file_name, &reader)
+        {
+            files.push(SymbolFile {
+                path: path.clone(),
+                name: file_name,
+                module_name: module.module_name,
+                debug_id: module.debug_id,
+                arch: None,
+                slice: None,
+                size: file_size(path),
+                route: Route::SymbolServer,
+                skip_reason: None,
+            });
+            continue;
+        }
         let module_name = infos
             .first()
             .map(|info| info.module_name.clone())
@@ -198,6 +217,62 @@ fn is_unity_line_number_mappings(file_name: &str) -> bool {
         }
         None => middle.is_empty(),
     }
+}
+
+const WASM_NAME_MAP_SUFFIXES: [&str; 3] = [".symbols.json", ".js.symbols", ".symbols"];
+const WASM_SOURCE_MAP_SUFFIX: &str = ".wasm.map";
+const UNITY_WEBGL_LINE_NUMBER_MAPPINGS: &str = "LineNumberMappings-webgl.json";
+
+/// A WebAssembly function-index name map: `<name>.symbols.json` as Unity WebGL writes it, or
+/// `<name>.js.symbols` or `<name>.symbols` from Emscripten's `--emit-symbol-map`. BugSplat pairs
+/// it with a `.wasm` by `<name>`, so it is stored under the name it has.
+fn is_wasm_name_map(file_name: &str) -> bool {
+    WASM_NAME_MAP_SUFFIXES
+        .iter()
+        .any(|suffix| strip_suffix_ignore_case(file_name, suffix).is_some())
+}
+
+/// `file_name` without `suffix`, when it ends with it in any case and has more before it.
+fn strip_suffix_ignore_case<'a>(file_name: &'a str, suffix: &str) -> Option<&'a str> {
+    let cut = file_name.len().checked_sub(suffix.len())?;
+    (cut > 0 && file_name.is_char_boundary(cut) && file_name[cut..].eq_ignore_ascii_case(suffix))
+        .then(|| &file_name[..cut])
+}
+
+/// The module whose build id a WebAssembly symbol file is stored under: the `<name>.wasm`
+/// beside `<name>.symbols.json`, `<name>.js.symbols`, `<name>.symbols` or `<name>.wasm.map`,
+/// or the only `.wasm` beside Unity's `LineNumberMappings-webgl.json`. `None` when there is
+/// no such file or it has no build id; a build id is what tells two builds of one version
+/// apart, so without it the file is stored with the version.
+fn wasm_module<R>(path: &Path, file_name: &str, reader: &R) -> Option<DebugInfo>
+where
+    R: Fn(&Path) -> bugsplat_debugid::Result<Vec<DebugInfo>>,
+{
+    let wasm = if file_name.eq_ignore_ascii_case(UNITY_WEBGL_LINE_NUMBER_MAPPINGS) {
+        only_wasm_beside(path)?
+    } else {
+        let base = WASM_NAME_MAP_SUFFIXES
+            .iter()
+            .chain([&WASM_SOURCE_MAP_SUFFIX])
+            .find_map(|suffix| strip_suffix_ignore_case(file_name, suffix))?;
+        path.with_file_name(format!("{base}.wasm"))
+    };
+    if !wasm.is_file() {
+        return None;
+    }
+    reader(&wasm)
+        .ok()?
+        .into_iter()
+        .find(|info| info.kind == ObjectKind::Wasm && !info.debug_id.is_empty())
+}
+
+fn only_wasm_beside(path: &Path) -> Option<PathBuf> {
+    let mut modules = std::fs::read_dir(path.parent()?)
+        .ok()?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|sibling| has_extension(sibling, "wasm") && sibling.is_file());
+    let only = modules.next()?;
+    modules.next().is_none().then_some(only)
 }
 
 #[cfg(test)]
@@ -324,6 +399,10 @@ mod tests {
             write(dir.path(), "UnrealGame.sym", b"MODULE"),
             write(dir.path(), "LineNumberMappings.json", b"{}"),
             write(dir.path(), "LineNumberMappings-arm64.json", b"{}"),
+            write(dir.path(), "game.wasm.map", b"{}"),
+            write(dir.path(), "game.symbols.json", b"{}"),
+            write(dir.path(), "game.js.symbols", b"0:main"),
+            write(dir.path(), "Game.SYMBOLS", b"0:main"),
             write(dir.path(), "symbols.zip", b"PK"),
         ];
         let files = plan(&paths, unsupported);
@@ -338,11 +417,161 @@ mod tests {
                 ("UnrealGame.sym.zip", Route::Versions),
                 ("LineNumberMappings.json.zip", Route::Versions),
                 ("LineNumberMappings-arm64.json.zip", Route::Versions),
+                ("game.wasm.map.zip", Route::Versions),
+                ("game.symbols.json.zip", Route::Versions),
+                ("game.js.symbols.zip", Route::Versions),
+                ("Game.SYMBOLS.zip", Route::Versions),
                 ("symbols.zip", Route::Versions),
             ]
         );
         assert_eq!(files[0].module_name, "main.js.map");
         assert!(files.iter().all(|file| file.debug_id.is_empty()));
+    }
+
+    /// Reads `game.wasm` and `other.wasm` as modules with a build id, and `stripped.wasm` as
+    /// one without.
+    fn wasm_reader(path: &Path) -> bugsplat_debugid::Result<Vec<DebugInfo>> {
+        let name = file_name(path);
+        let id = match name.as_str() {
+            "game.wasm" => "fc3655e8487467cf9276ac390a4f4af26d6e3732",
+            "other.wasm" => "00112233445566778899aabbccddeeff00112233",
+            "stripped.wasm" => "",
+            _ => return unsupported(path),
+        };
+        Ok(vec![DebugInfo {
+            kind: ObjectKind::Wasm,
+            ..info(path, &name, id)
+        }])
+    }
+
+    fn routes(files: &[SymbolFile]) -> Vec<(&str, Route, &str, &str)> {
+        files
+            .iter()
+            .map(|file| {
+                (
+                    file.name.as_str(),
+                    file.route,
+                    file.module_name.as_str(),
+                    file.debug_id.as_str(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn wasm_symbol_files_are_stored_under_the_build_id_of_the_wasm_beside_them() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "game.wasm", b"\0asm");
+        fs::create_dir(dir.path().join("archived.wasm")).unwrap();
+        let paths = [
+            write(dir.path(), "game.symbols.json", b"{}"),
+            write(dir.path(), "game.js.symbols", b"0:main"),
+            write(dir.path(), "game.symbols", b"0:main"),
+            write(dir.path(), "game.wasm.map", b"{}"),
+            write(dir.path(), "LineNumberMappings-webgl.json", b"{}"),
+        ];
+        let files = plan(&paths, wasm_reader);
+        let id = "fc3655e8487467cf9276ac390a4f4af26d6e3732";
+        assert_eq!(
+            routes(&files),
+            [
+                ("game.symbols.json", Route::SymbolServer, "game.wasm", id),
+                ("game.js.symbols", Route::SymbolServer, "game.wasm", id),
+                ("game.symbols", Route::SymbolServer, "game.wasm", id),
+                ("game.wasm.map", Route::SymbolServer, "game.wasm", id),
+                (
+                    "LineNumberMappings-webgl.json",
+                    Route::SymbolServer,
+                    "game.wasm",
+                    id
+                ),
+            ]
+        );
+        assert!(files.iter().all(|file| file.skip_reason.is_none()));
+        assert_eq!(files[0].size, 2);
+    }
+
+    #[test]
+    fn a_wasm_selected_with_its_symbol_files_is_uploaded_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [
+            write(dir.path(), "game.wasm", b"\0asm"),
+            write(dir.path(), "game.symbols.json", b"{}"),
+        ];
+        let files = plan(&paths, wasm_reader);
+        let id = "fc3655e8487467cf9276ac390a4f4af26d6e3732";
+        assert_eq!(
+            routes(&files),
+            [
+                ("game.wasm", Route::SymbolServer, "game.wasm", id),
+                ("game.symbols.json", Route::SymbolServer, "game.wasm", id),
+            ]
+        );
+    }
+
+    #[test]
+    fn wasm_symbol_files_without_a_build_id_to_go_by_are_stored_with_the_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let no_id = dir.path().join("no-id");
+        let no_wasm = dir.path().join("no-wasm");
+        let two_wasms = dir.path().join("two-wasms");
+        for folder in [&no_id, &no_wasm, &two_wasms] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        write(&no_id, "stripped.wasm", b"\0asm");
+        write(&no_wasm, "other.wasm", b"\0asm");
+        write(&two_wasms, "game.wasm", b"\0asm");
+        write(&two_wasms, "other.wasm", b"\0asm");
+        let paths = [
+            write(&no_id, "stripped.symbols.json", b"{}"),
+            write(&no_id, "LineNumberMappings-webgl.json", b"{}"),
+            write(&no_wasm, "game.wasm.map", b"{}"),
+            write(&two_wasms, "LineNumberMappings-webgl.json", b"{}"),
+            write(&two_wasms, "LineNumberMappings.json", b"{}"),
+        ];
+        let files = plan(&paths, wasm_reader);
+        assert_eq!(
+            routes(&files),
+            [
+                (
+                    "stripped.symbols.json.zip",
+                    Route::Versions,
+                    "stripped.symbols.json",
+                    ""
+                ),
+                (
+                    "LineNumberMappings-webgl.json.zip",
+                    Route::Versions,
+                    "LineNumberMappings-webgl.json",
+                    ""
+                ),
+                ("game.wasm.map.zip", Route::Versions, "game.wasm.map", ""),
+                (
+                    "LineNumberMappings-webgl.json.zip",
+                    Route::Versions,
+                    "LineNumberMappings-webgl.json",
+                    ""
+                ),
+                (
+                    "LineNumberMappings.json.zip",
+                    Route::Versions,
+                    "LineNumberMappings.json",
+                    ""
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_javascript_source_map_beside_a_wasm_is_still_stored_with_the_version() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "game.wasm", b"\0asm");
+        let map = write(dir.path(), "game.js.map", b"{}");
+        let files = plan(std::slice::from_ref(&map), wasm_reader);
+        assert_eq!(
+            routes(&files),
+            [("game.js.map.zip", Route::Versions, "game.js.map", "")]
+        );
     }
 
     #[test]
@@ -352,6 +581,8 @@ mod tests {
             write(dir.path(), "readme.txt", b"hi"),
             write(dir.path(), "LineNumberMappings-.json", b"{}"),
             write(dir.path(), "LineNumberMappingsX.json", b"{}"),
+            write(dir.path(), "symbols.json", b"{}"),
+            write(dir.path(), ".symbols", b"0:main"),
             write(dir.path(), "stripped.dll", b"MZ"),
         ];
         let files = plan(&paths, |path| {
@@ -361,7 +592,7 @@ mod tests {
                 unsupported(path)
             }
         });
-        assert_eq!(files.len(), 4);
+        assert_eq!(files.len(), 6);
         for file in &files {
             assert_eq!(file.route, Route::Skip, "{}", file.name);
             assert_eq!(file.skip_reason.as_deref(), Some("it has no debug id"));

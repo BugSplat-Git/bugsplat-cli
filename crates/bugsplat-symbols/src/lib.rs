@@ -329,7 +329,10 @@ impl IdForm {
             }
             // A PE id is a timestamp and an image size, not a GUID and an age: one padded to
             // 32 digits would read as a GUID whose age absorbs the size's leading zeros.
-            ObjectKind::Pe => self.digits == bugsplat_debugid::normalize_id(&info.debug_id),
+            // A build id is not a GUID and an age either.
+            ObjectKind::Pe | ObjectKind::Wasm => {
+                self.digits == bugsplat_debugid::normalize_id(&info.debug_id)
+            }
             _ => self.key == IdKey::new(&info.debug_id),
         }
     }

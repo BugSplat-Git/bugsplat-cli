@@ -1,4 +1,4 @@
-//! Debug ids from PE, PDB, ELF, Mach-O, dSYM and Breakpad .sym files.
+//! Debug ids from PE, PDB, ELF, Mach-O, dSYM, WebAssembly and Breakpad .sym files.
 //! See https://github.com/BugSplat-Git/bugsplat-cli/issues/5
 //!
 //! The ids match what BugSplat's npm packages (pdb-guid, macho-uuid, elfy, symbol-upload)
@@ -12,6 +12,7 @@ mod pdb;
 mod pe;
 mod sniff;
 mod sym;
+mod wasm;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,7 @@ pub enum ObjectKind {
     Elf,
     MachO,
     BreakpadSym,
+    Wasm,
 }
 
 /// Where one architecture's object sits inside a fat Mach-O file.
@@ -70,7 +72,7 @@ pub enum Error {
         source: std::io::Error,
     },
 
-    #[error("{}: not a PE, PDB, ELF, Mach-O or Breakpad .sym file", .0.display())]
+    #[error("{}: not a PE, PDB, ELF, Mach-O, WebAssembly or Breakpad .sym file", .0.display())]
     Unsupported(PathBuf),
 
     #[error("{}: {reason}", path.display())]
@@ -139,6 +141,7 @@ pub fn kind_from_extension(path: &Path) -> Option<ObjectKind> {
             &["dsym", "app", "framework", "bundle", "xcarchive", "dylib"],
             ObjectKind::MachO,
         ),
+        (&["wasm"], ObjectKind::Wasm),
     ];
     KINDS
         .iter()
@@ -223,6 +226,10 @@ fn read_file(path: &Path) -> Result<Vec<DebugInfo>> {
                 })
                 .collect())
         }
+        Format::Wasm => {
+            let id = wasm::read(data).map_err(malformed)?;
+            Ok(vec![object(ObjectKind::Wasm, id, None)])
+        }
         Format::Sym => {
             let module = sym::read(data)
                 .ok_or_else(|| malformed("the MODULE line has no debug id".to_string()))?;
@@ -286,6 +293,7 @@ mod tests {
         assert_eq!(kind("eboot.self"), Some(ObjectKind::Elf));
         assert_eq!(kind("libc++_shared.so.sym"), Some(ObjectKind::BreakpadSym));
         assert_eq!(kind("bugsplat.app.dSYM"), Some(ObjectKind::MachO));
+        assert_eq!(kind("Build/game.wasm"), Some(ObjectKind::Wasm));
         assert_eq!(kind("libfoo.so"), None);
         assert_eq!(kind("bugsplat"), None);
     }

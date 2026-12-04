@@ -270,7 +270,7 @@ fn only_wasm_beside(path: &Path) -> Option<PathBuf> {
     let mut modules = std::fs::read_dir(path.parent()?)
         .ok()?
         .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|sibling| has_extension(sibling, "wasm"));
+        .filter(|sibling| has_extension(sibling, "wasm") && sibling.is_file());
     let only = modules.next()?;
     modules.next().is_none().then_some(only)
 }
@@ -462,6 +462,7 @@ mod tests {
     fn wasm_symbol_files_are_stored_under_the_build_id_of_the_wasm_beside_them() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "game.wasm", b"\0asm");
+        fs::create_dir(dir.path().join("archived.wasm")).unwrap();
         let paths = [
             write(dir.path(), "game.symbols.json", b"{}"),
             write(dir.path(), "game.js.symbols", b"0:main"),

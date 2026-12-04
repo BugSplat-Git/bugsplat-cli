@@ -18,6 +18,9 @@ const ID_LEN: u64 = 20;
 pub(crate) fn read(data: &Data) -> Result<String, String> {
     let truncated = || "a section runs past the end of the file".to_string();
     let len = data.len().map_err(|()| truncated())?;
+    if len < HEADER_LEN {
+        return Err("the module's header is cut short".to_string());
+    }
     let mut offset = HEADER_LEN;
     while offset < len {
         let kind = bytes(data, offset, 1).ok_or_else(truncated)?[0];
@@ -43,7 +46,8 @@ fn build_id(data: &Data, start: u64, end: u64) -> Option<&[u8]> {
     let name_end = name
         .checked_add(name_len)
         .filter(|name_end| *name_end <= end)?;
-    if bytes(data, name, name_len)? != SECTION_NAME {
+    // Checked before the name is read: another section's name can be as long as the section.
+    if name_len != SECTION_NAME.len() as u64 || bytes(data, name, name_len)? != SECTION_NAME {
         return None;
     }
     let (id_len, id) = leb_u32(data, name_end)?;
@@ -172,5 +176,18 @@ mod tests {
         let mut file = module(&[section(10, &[0; 64])]);
         file.truncate(file.len() - 8);
         assert!(read_bytes(&file).is_err());
+    }
+
+    #[test]
+    fn a_header_cut_short_is_an_error() {
+        assert!(read_bytes(b"\0asm").is_err());
+        assert!(read_bytes(b"\0asm\x01\0\0").is_err());
+    }
+
+    #[test]
+    fn a_section_with_a_long_name_is_passed_over() {
+        let long_name = "x".repeat(4096);
+        let file = module(&[custom(&long_name, &[0]), build_id_section(&[0xab, 0xcd])]);
+        assert_eq!(read_bytes(&file).unwrap(), "abcd");
     }
 }

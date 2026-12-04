@@ -1,6 +1,6 @@
 [package]
 name = "bugsplat-debugid"
-description = "Debug ids from PE, PDB, ELF, Mach-O, dSYM and Breakpad .sym files"
+description = "Debug ids from PE, PDB, ELF, Mach-O, dSYM, WebAssembly and Breakpad .sym files"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -12,6 +12,7 @@ pub(crate) enum Format {
     Elf,
     MachO,
     MachOFat,
+    Wasm,
     Sym,
 }
 
@@ -34,6 +35,7 @@ pub(crate) fn sniff(head: &[u8]) -> Option<Format> {
     match head.get(..4)? {
         b"BSJB" => Some(Format::PortablePdb),
         b"\x7fELF" => Some(Format::Elf),
+        crate::wasm::MAGIC => Some(Format::Wasm),
         [0xfe, 0xed, 0xfa, 0xce | 0xcf] | [0xce | 0xcf, 0xfa, 0xed, 0xfe] => Some(Format::MachO),
         [0xca, 0xfe, 0xba, 0xbe] => {
             // Java class files start with the same four bytes. Where a fat header counts its
@@ -60,6 +62,7 @@ mod tests {
         assert_eq!(sniff(b"\xce\xfa\xed\xfe\x07\0\0\0"), Some(Format::MachO));
         assert_eq!(sniff(b"\xfe\xed\xfa\xcf\x01\0\0\x12"), Some(Format::MachO));
         assert_eq!(sniff(b"\xca\xfe\xba\xbe\0\0\0\x02"), Some(Format::MachOFat));
+        assert_eq!(sniff(b"\0asm\x01\0\0\0"), Some(Format::Wasm));
         assert_eq!(sniff(b"MODULE Linux arm64 0 a"), Some(Format::Sym));
     }
 

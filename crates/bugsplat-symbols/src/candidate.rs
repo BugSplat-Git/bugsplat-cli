@@ -13,6 +13,7 @@ const MAGICS: &[&[u8]] = &[
     b"Microsoft C/C++ MSF 7.00",
     b"BSJB",
     b"\x7fELF",
+    b"\0asm",
     b"MODULE ",
     // A .sym file saved with a UTF-8 byte order mark, which the reader skips.
     b"\xef\xbb\xbfMODULE ",
@@ -42,7 +43,7 @@ pub fn is_bundle(path: &Path) -> bool {
         })
 }
 
-/// Whether `path` could be a PE, PDB, ELF, Mach-O or Breakpad `.sym` file: its extension
+/// Whether `path` could be a PE, PDB, ELF, Mach-O, WebAssembly or Breakpad `.sym` file: its extension
 /// doesn't rule it out and its first bytes are one of those formats' signatures.
 pub fn could_be_symbol_file(path: &Path) -> io::Result<bool> {
     if !extension_could_be_symbol(path) {

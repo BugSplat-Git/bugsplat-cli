@@ -282,6 +282,40 @@ async fn a_file_with_a_debug_id_is_gzipped_and_sent_through_the_symbol_server() 
 }
 
 #[tokio::test]
+async fn a_wasm_name_map_is_sent_through_the_symbol_server_under_its_modules_build_id() {
+    let server = happy_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    // A module that is only its header and a build_id section holding the bytes 0xab 0xcd.
+    write(
+        dir.path(),
+        "game.wasm",
+        b"\0asm\x01\0\0\0\0\x0c\x08build_id\x02\xab\xcd",
+    );
+    let contents = br#"{"0":"main"}"#;
+    let names = write(dir.path(), "game.symbols.json", contents);
+    let files = plan(&[names], bugsplat_debugid::read);
+
+    upload(&client(&server), &target(), &files, &options(), quiet())
+        .await
+        .unwrap();
+
+    let requests = requests(&server).await;
+    assert_eq!(
+        paths_of(&requests),
+        [
+            "POST /symsrv/uploadUrl",
+            "PUT /bucket/symsrv",
+            "POST /symsrv/uploadComplete"
+        ]
+    );
+    let fields: HashMap<_, _> = form_fields(&requests[0]).into_iter().collect();
+    assert_eq!(fields["symFileName"], "game.symbols.json");
+    assert_eq!(fields["moduleName"], "game.wasm");
+    assert_eq!(fields["dbgId"], "abcd");
+    assert_eq!(gunzip(&requests[1].body), contents);
+}
+
+#[tokio::test]
 async fn a_source_map_is_zipped_and_sent_through_the_versions_endpoint() {
     let server = happy_server().await;
     let dir = tempfile::tempdir().unwrap();

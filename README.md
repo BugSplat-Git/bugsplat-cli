@@ -137,6 +137,18 @@ What changes:
 
 `bugsplat symbols upload --dry-run` lists the files it would upload, with each file's debug id, and uploads nothing.
 
+### WebAssembly
+
+A WebAssembly crash is symbolicated with the module's function-name map and source map. A name map is `<name>.symbols.json` from a Unity WebGL build, or `<name>.js.symbols` or `<name>.symbols` from Emscripten's `--emit-symbol-map`; the source map is `<name>.wasm.map`.
+
+Link with `-Wl,--build-id` so the `.wasm` carries a build id, and keep the `.wasm` in the folder with its symbol files when you upload. `bugsplat symbols upload` reads the id from `<name>.wasm` and stores the name map and source map under it, so each crash gets the files of the build it came from even when two builds share a version:
+
+```bash
+bugsplat symbols upload -a MyGame -v 1.0.0 -d Build -f "*.{symbols.json,wasm.map}"
+```
+
+Unity's `LineNumberMappings-webgl.json` is stored the same way when the folder holds one `.wasm`. Without a `.wasm` beside them, or when it has no build id, these files are stored with the application version instead, like JavaScript source maps (`*.js.map`) and Unity's other `LineNumberMappings*.json` files.
+
 ## Development
 
 ```bash

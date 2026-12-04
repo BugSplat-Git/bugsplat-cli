@@ -13,7 +13,10 @@ const MAGICS: &[&[u8]] = &[
     b"Microsoft C/C++ MSF 7.00",
     b"BSJB",
     b"\x7fELF",
+    b"\0asm",
     b"MODULE ",
+    // A .sym file saved with a UTF-8 byte order mark, which the reader skips.
+    b"\xef\xbb\xbfMODULE ",
     &[0xfe, 0xed, 0xfa, 0xce],
     &[0xce, 0xfa, 0xed, 0xfe],
     &[0xfe, 0xed, 0xfa, 0xcf],
@@ -40,7 +43,7 @@ pub fn is_bundle(path: &Path) -> bool {
         })
 }
 
-/// Whether `path` could be a PE, PDB, ELF, Mach-O or Breakpad `.sym` file: its extension
+/// Whether `path` could be a PE, PDB, ELF, Mach-O, WebAssembly or Breakpad `.sym` file: its extension
 /// doesn't rule it out and its first bytes are one of those formats' signatures.
 pub fn could_be_symbol_file(path: &Path) -> io::Result<bool> {
     if !extension_could_be_symbol(path) {
@@ -295,6 +298,10 @@ mod tests {
             ("portable PDB", b"BSJB\x01\x00\x01\x00"),
             ("ELF", b"\x7fELF\x02\x01\x01\x00"),
             ("Breakpad", b"MODULE Linux x86_64 0123 app"),
+            (
+                "Breakpad with a BOM",
+                b"\xef\xbb\xbfMODULE Linux x86_64 0123 app",
+            ),
             ("Mach-O 32", &[0xfe, 0xed, 0xfa, 0xce, 0, 0, 0, 0]),
             ("Mach-O 32 LE", &[0xce, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]),
             ("Mach-O 64", &[0xfe, 0xed, 0xfa, 0xcf, 0, 0, 0, 0]),

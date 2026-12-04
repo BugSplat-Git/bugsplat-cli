@@ -89,6 +89,7 @@ async fn uploads_through_both_paths_then_deletes_the_version() {
                 module_name: "bugsplat-cli-test.pdb".to_string(),
                 debug_id: debug_id.clone(),
                 kind: ObjectKind::Pdb,
+                os: None,
                 arch: None,
                 slice: None,
             }])

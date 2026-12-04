@@ -1,4 +1,4 @@
-//! Debug ids from PE, PDB, ELF, Mach-O, dSYM and Breakpad .sym files.
+//! Debug ids from PE, PDB, ELF, Mach-O, dSYM, WebAssembly and Breakpad .sym files.
 //! See https://github.com/BugSplat-Git/bugsplat-cli/issues/5
 //!
 //! The ids match what BugSplat's npm packages (pdb-guid, macho-uuid, elfy, symbol-upload)
@@ -6,11 +6,13 @@
 
 mod data;
 mod elf;
+mod key;
 mod macho;
 mod pdb;
 mod pe;
 mod sniff;
 mod sym;
+mod wasm;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -20,7 +22,8 @@ use serde::Serialize;
 use crate::data::Data;
 use crate::sniff::Format;
 
-pub use crate::sym::normalize_sym_module_name;
+pub use crate::key::IdKey;
+pub use crate::sym::{normalize_sym_module_name, sym_file_name_for_module};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -31,6 +34,7 @@ pub enum ObjectKind {
     Elf,
     MachO,
     BreakpadSym,
+    Wasm,
 }
 
 /// Where one architecture's object sits inside a fat Mach-O file.
@@ -51,6 +55,10 @@ pub struct DebugInfo {
     /// The id as BugSplat stores it. Empty when the file is a known kind without an id.
     pub debug_id: String,
     pub kind: ObjectKind,
+    /// The OS on a Breakpad `.sym` file's `MODULE` line, such as `Linux` or `windows`;
+    /// `None` for every other kind. It isn't part of the JSON output.
+    #[serde(skip)]
+    pub os: Option<String>,
     pub arch: Option<String>,
     /// Set for each object of a fat Mach-O file; `None` when the object is the whole file.
     pub slice: Option<Slice>,
@@ -64,7 +72,7 @@ pub enum Error {
         source: std::io::Error,
     },
 
-    #[error("{}: not a PE, PDB, ELF, Mach-O or Breakpad .sym file", .0.display())]
+    #[error("{}: not a PE, PDB, ELF, Mach-O, WebAssembly or Breakpad .sym file", .0.display())]
     Unsupported(PathBuf),
 
     #[error("{}: {reason}", path.display())]
@@ -133,6 +141,7 @@ pub fn kind_from_extension(path: &Path) -> Option<ObjectKind> {
             &["dsym", "app", "framework", "bundle", "xcarchive", "dylib"],
             ObjectKind::MachO,
         ),
+        (&["wasm"], ObjectKind::Wasm),
     ];
     KINDS
         .iter()
@@ -140,7 +149,8 @@ pub fn kind_from_extension(path: &Path) -> Option<ObjectKind> {
         .map(|(_, kind)| *kind)
 }
 
-/// The form ids are compared in: uppercase, without dashes or surrounding space.
+/// An id as uppercase digits without dashes or surrounding space. Compare ids with
+/// [`IdKey`], which also treats a UUID and its Breakpad form as the same id.
 pub fn normalize_id(id: &str) -> String {
     id.trim()
         .chars()
@@ -162,6 +172,7 @@ fn read_file(path: &Path) -> Result<Vec<DebugInfo>> {
         module_name: file_name(path),
         debug_id,
         kind,
+        os: None,
         arch,
         slice: None,
     };
@@ -215,6 +226,10 @@ fn read_file(path: &Path) -> Result<Vec<DebugInfo>> {
                 })
                 .collect())
         }
+        Format::Wasm => {
+            let id = wasm::read(data).map_err(malformed)?;
+            Ok(vec![object(ObjectKind::Wasm, id, None)])
+        }
         Format::Sym => {
             let module = sym::read(data)
                 .ok_or_else(|| malformed("the MODULE line has no debug id".to_string()))?;
@@ -229,6 +244,7 @@ fn sym_object(path: &Path, module: sym::Module) -> DebugInfo {
         module_name: module.name,
         debug_id: module.id,
         kind: ObjectKind::BreakpadSym,
+        os: module.os,
         arch: module.arch,
         slice: None,
     }
@@ -277,6 +293,7 @@ mod tests {
         assert_eq!(kind("eboot.self"), Some(ObjectKind::Elf));
         assert_eq!(kind("libc++_shared.so.sym"), Some(ObjectKind::BreakpadSym));
         assert_eq!(kind("bugsplat.app.dSYM"), Some(ObjectKind::MachO));
+        assert_eq!(kind("Build/game.wasm"), Some(ObjectKind::Wasm));
         assert_eq!(kind("libfoo.so"), None);
         assert_eq!(kind("bugsplat"), None);
     }

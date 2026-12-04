@@ -193,7 +193,7 @@ fn a_file_that_is_not_a_symbol_file_fails() {
             .stdout("")
             .stderr(predicate::str::contains("notes.txt"))
             .stderr(predicate::str::contains(
-                "not a PE, PDB, ELF, Mach-O or Breakpad .sym file",
+                "not a PE, PDB, ELF, Mach-O, WebAssembly or Breakpad .sym file",
             ));
     }
 }

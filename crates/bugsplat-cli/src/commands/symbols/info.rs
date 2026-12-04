@@ -98,6 +98,7 @@ fn label(kind: ObjectKind) -> &'static str {
         ObjectKind::Elf => "ELF",
         ObjectKind::MachO => "Mach-O",
         ObjectKind::BreakpadSym => "Breakpad .sym",
+        ObjectKind::Wasm => "WebAssembly",
     }
 }
 

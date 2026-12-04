@@ -43,6 +43,49 @@ fn fixture(relative: &str) -> PathBuf {
     path
 }
 
+/// A universal dylib and its dSYM; see crates/bugsplat-dumpsyms/tests/fixtures.rs.
+const LEAF_IDS: [&str; 2] = [
+    "7A4159AE89593DCBB5514D7E9FDDE4290",
+    "9E24E711D31434FE9B1F1E2989FD309C0",
+];
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// `<dir>/libleaf.dylib` and `<dir>/libleaf.dylib.dSYM`.
+fn leaf_build(dir: &Path) {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("bugsplat-dumpsyms")
+        .join("tests")
+        .join("fixtures")
+        .join("leaf");
+    fs::create_dir_all(dir).unwrap();
+    fs::copy(fixtures.join("libleaf.dylib"), dir.join("libleaf.dylib")).unwrap();
+    copy_dir(
+        &fixtures.join("libleaf.dylib.dSYM"),
+        &dir.join("libleaf.dylib.dSYM"),
+    );
+}
+
+fn records(path: &Path, kind: &str) -> usize {
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with(kind))
+        .count()
+}
+
 fn stdout(assert: &assert_cmd::assert::Assert) -> String {
     String::from_utf8(assert.get_output().stdout.clone()).unwrap()
 }
@@ -80,9 +123,9 @@ fn dump_writes_a_sym_file_for_each_format_that_symbols_info_reads_back() {
     let cases = [
         (
             "elfy/hello.elf",
-            "hello.sym",
+            "hello.elf.sym",
             "MODULE Linux x86_64 6F21FE85DDC71F4404C237310A56081F0 hello.elf",
-            ("6F21FE85DDC71F4404C237310A56081F0", "hello"),
+            ("6F21FE85DDC71F4404C237310A56081F0", "hello.elf"),
         ),
         (
             "macho-uuid/bugsplat-ios.app/bugsplat-ios",
@@ -185,9 +228,9 @@ fn dump_keeps_files_that_share_a_name_apart_by_debug_id() {
         [
             x86_64.clone(),
             arm64.clone(),
-            out.join("hello.sym"),
+            out.join("hello.elf.sym"),
             out.join("6F21FE85DDC71F4404C237310A56081F0")
-                .join("hello.sym"),
+                .join("hello.elf.sym"),
         ]
     );
     assert_eq!(
@@ -230,28 +273,29 @@ fn dump_does_not_replace_a_file_it_wrote_for_the_same_module() {
 
 #[test]
 fn dump_does_not_replace_a_binary_named_like_its_sym_file() {
+    // A PE's .sym file is named after its PDB, BsSndRpt.pdb, so this binary would be replaced.
     let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("hello.sym");
-    fs::copy(fixture("elfy/hello.elf"), &binary).unwrap();
+    let binary = dir.path().join("BsSndRpt.sym");
+    fs::copy(fixture("pdb-guid/bssndrpt.exe"), &binary).unwrap();
 
     let assert = bugsplat(dir.path())
-        .args(["symbols", "dump", "hello.sym"])
+        .args(["symbols", "dump", "BsSndRpt.sym"])
         .assert()
         .code(1);
     let err = stderr(&assert);
     assert!(err.contains("its .sym file would replace it"), "{err}");
     assert_eq!(
         fs::read(&binary).unwrap(),
-        fs::read(fixture("elfy/hello.elf")).unwrap()
+        fs::read(fixture("pdb-guid/bssndrpt.exe")).unwrap()
     );
 
     bugsplat(dir.path())
-        .args(["symbols", "dump", "hello.sym", "-o", "syms"])
+        .args(["symbols", "dump", "BsSndRpt.sym", "-o", "syms"])
         .assert()
         .success();
     assert_eq!(
-        first_line(&dir.path().join("syms").join("hello.sym")),
-        "MODULE Linux x86_64 6F21FE85DDC71F4404C237310A56081F0 hello.sym"
+        first_line(&dir.path().join("syms").join("BsSndRpt.sym")),
+        "MODULE windows x86 1B2C11749B0541AF95DA13C6186D83F41 BsSndRpt.pdb"
     );
 }
 
@@ -277,6 +321,43 @@ fn dump_keeps_names_that_differ_by_case_side_by_side() {
         .success();
     for name in ["libFoo.so.sym", "libfoo.so.sym", "LIBFOO.so.sym"] {
         assert!(dir.path().join("syms").join(name).is_file(), "{name}");
+    }
+}
+
+/// The issue: a `.sym` from the dSYM alone had no `STACK CFI`, and one from the binary
+/// alone no `FUNC`. https://github.com/BugSplat-Git/bugsplat-cli/issues/37
+#[test]
+fn dump_combines_a_dsym_with_its_binary_and_writes_each_module_once() {
+    let dir = tempfile::tempdir().unwrap();
+    leaf_build(&dir.path().join("build"));
+
+    for inputs in [
+        vec!["build/libleaf.dylib.dSYM"],
+        vec!["build/libleaf.dylib"],
+        vec!["build/libleaf.dylib", "build/libleaf.dylib.dSYM"],
+    ] {
+        let out = dir.path().join("syms");
+        let _ = fs::remove_dir_all(&out);
+        let assert = bugsplat(dir.path())
+            .args(["symbols", "dump", "--json", "-o", "syms"])
+            .args(&inputs)
+            .assert()
+            .success();
+
+        let dumped = json_stdout(&assert);
+        let ids: Vec<&str> = dumped
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|sym| sym["debugId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, LEAF_IDS, "{inputs:?}");
+        for id in LEAF_IDS {
+            let sym = out.join(id).join("libleaf.dylib.sym");
+            assert_eq!(records(&sym, "FUNC "), 2, "{inputs:?}");
+            assert!(records(&sym, "STACK CFI INIT ") > 0, "{inputs:?}");
+        }
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 2, "{inputs:?}");
     }
 }
 
@@ -306,10 +387,10 @@ fn dump_converts_what_it_can_and_fails_for_the_rest() {
         .arg(dir.path().join("missing.dll"))
         .assert()
         .code(1);
-    assert!(stdout(&assert).contains("hello.sym"));
+    assert!(stdout(&assert).contains("hello.elf.sym"));
     let err = stderr(&assert);
     assert!(err.contains("2 of 3 files could not be converted"), "{err}");
-    assert!(dir.path().join("hello.sym").is_file());
+    assert!(dir.path().join("hello.elf.sym").is_file());
 
     bugsplat(dir.path())
         .args(["symbols", "dump"])
@@ -567,4 +648,32 @@ async fn dump_syms_fails_when_nothing_can_be_converted() {
         "{err}"
     );
     assert_eq!(stdout(&assert), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_binary_and_its_dsym_selected_together_upload_one_complete_sym_file_per_debug_id() {
+    let dir = tempfile::tempdir().unwrap();
+    leaf_build(&dir.path().join("build"));
+    let mut command = bugsplat(dir.path());
+    command.args([
+        "symbols", "upload", "-d", "build", "-f", "*", "-m", "-l", "store",
+    ]);
+
+    let assert = run(command).await.success();
+
+    assert!(
+        stdout(&assert).contains("Copied 2 files"),
+        "{}",
+        stdout(&assert)
+    );
+    for id in LEAF_IDS {
+        let stored = dir
+            .path()
+            .join("store")
+            .join("libleaf.dylib")
+            .join(id)
+            .join("libleaf.dylib.sym");
+        assert_eq!(records(&stored, "FUNC "), 2, "{id}");
+        assert!(records(&stored, "STACK CFI INIT ") > 0, "{id}");
+    }
 }

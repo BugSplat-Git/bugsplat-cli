@@ -119,6 +119,24 @@ jobs:
           archive=target/distrib/bugsplat-cli-$TARGET.tar.gz
           [[ -e $archive ]] || archive=target/distrib/bugsplat-cli-$TARGET.zip
           .github/scripts/smoke-test.sh "$archive" "$TARGET"
+      # dist signs a macOS binary only when CODESIGN_CERTIFICATE, CODESIGN_CERTIFICATE_PASSWORD
+      # and CODESIGN_IDENTITY are set, and this workflow sets none of them, so its macOS
+      # binaries are unsigned or carry only the linker's ad hoc signature. The release's check
+      # (verify-macos-signatures.yml) has to reject them.
+      - name: Check that the release's macOS signature check rejects this build
+        if: ${{ runner.os == 'macOS' }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.targets[0] }}
+        run: |
+          if out=$(.github/scripts/verify-macos-signatures.sh target/distrib "bugsplat-cli-$TARGET.tar.gz" 2>&1); then
+            echo "$out"
+            echo "::error::verify-macos-signatures.sh accepted a build without a Developer ID signature"
+            exit 1
+          fi
+          sed 's/^::error::/rejected as expected: /' <<< "$out"
+          grep -Eq 'no valid signature|names no team identifier' <<< "$out"
+          ! grep -Eq 'missing archive|checksum mismatch|no Mach-O' <<< "$out"
 
   # `docker run` on the runner, not a job container: GitHub's JavaScript actions don't run in
   # an Alpine container on an arm64 runner.

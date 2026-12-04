@@ -1,0 +1,39 @@
+name: Verify macOS signatures
+
+# Called by v-release.yml (dist's `global-artifacts-jobs` in dist-workspace.toml) after the
+# builds. `host`, which creates the GitHub Release, waits for it and runs only if it passed.
+# The Apple silicon binary always carries the linker's ad hoc signature, which passes
+# `codesign --verify`, so this checks that a Developer ID certificate signed every binary.
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify macOS signatures
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: artifacts-build-local-*-apple-darwin
+          path: distrib
+          merge-multiple: true
+      - name: Check every macOS binary's signature
+        env:
+          PLAN: ${{ inputs.plan }}
+        run: |
+          archives=$(jq -r '.artifacts[] | select(.kind == "executable-zip" and any(.target_triples[]; test("apple-darwin"))) | .name' <<< "$PLAN")
+          [[ -n $archives ]] || { echo "::error::The plan has no macOS archives"; exit 1; }
+          # shellcheck disable=SC2086
+          .github/scripts/verify-macos-signatures.sh distrib $archives

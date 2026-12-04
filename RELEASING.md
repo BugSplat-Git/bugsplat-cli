@@ -10,8 +10,8 @@ The release workflow builds `bugsplat` for five targets and attaches these files
 
 | File | Contents |
 | --- | --- |
-| `bugsplat-cli-aarch64-apple-darwin.tar.gz` | macOS on Apple silicon |
-| `bugsplat-cli-x86_64-apple-darwin.tar.gz` | macOS on Intel |
+| `bugsplat-cli-aarch64-apple-darwin.tar.gz` | macOS on Apple silicon, signed (see "macOS signing and notarization") |
+| `bugsplat-cli-x86_64-apple-darwin.tar.gz` | macOS on Intel, signed |
 | `bugsplat-cli-x86_64-unknown-linux-musl.tar.gz` | Linux x64, statically linked |
 | `bugsplat-cli-aarch64-unknown-linux-musl.tar.gz` | Linux arm64, statically linked |
 | `bugsplat-cli-x86_64-pc-windows-msvc.zip` | Windows x64, signed (see "Windows signing") |
@@ -49,6 +49,7 @@ A machine without Node.js can use the archive for its platform from the GitHub R
 The "Build release artifacts" workflow (`.github/workflows/build-artifacts.yml`) builds everything in the table above and keeps the files as workflow artifacts for seven days. It never creates a tag, a GitHub Release, or a package. The workflow also:
 
 - builds the Windows binary unsigned, because it has no signing access: it deletes `[dist.azure-windows-sign]` from its copy of `dist-workspace.toml` and builds with `--allow-dirty`;
+- builds the macOS binaries unsigned. It sets none of the `CODESIGN_*` variables, and with them unset dist logs `CODESIGN_IDENTITY is missing` (and the same for the other two) and skips signing, so the configuration needs no change. It then runs the release's macOS signature check (`.github/scripts/verify-macos-signatures.sh`) on each macOS archive and fails if the check accepts it;
 - runs `.github/scripts/smoke-test.sh` on each binary on a runner of its own platform, and on the x64 Windows binary on a Windows on Arm runner as well: `bugsplat --version`, `bugsplat symbols info` on committed PDB, PE, ELF and dSYM fixtures, `bugsplat symbols dump` on the ELF fixture, and `whoami` and `logout` against a session in the file token store. On the runner, the script also checks the operating system's credential store: that the macOS keychain and the Windows Credential Manager answer, and that `whoami` and `logout` use the session file on a Linux machine with no Secret Service. Storing a session needs `bugsplat login`, so the script does not cover it;
 - checks with `.github/scripts/linux-container-test.sh` that each Linux binary has no loader and no shared library, then runs it in an Alpine container and in a Debian slim container with no network: `bugsplat --version`, `symbols info`, and `symbols dump` on the ELF fixture, on an ELF file with a Swift symbol, on the image's shell and on `bugsplat` itself;
 - installs the generated npm package into a temporary project with `.github/scripts/npm-package-test.sh` and runs `bugsplat --version` through it. The script points the package's download URL at the archives the run just built, because the GitHub Release does not exist yet.
@@ -111,7 +112,7 @@ Each of these needs a person with access we do not give to automation.
 1. **Make the repository public.** The npm package and both install scripts download from GitHub Releases, which only works for a public repository.
 2. **Choose who publishes to npm.** That person needs permission to publish packages in the `@bugsplat` organization on npmjs.com. See "Publishing to npm".
 3. **Agree on the version.** `Cargo.toml` says `0.1.0`.
-4. **Sign the macOS binaries.** See "macOS signing and notarization". The certificate has to come from our Apple Developer account.
+4. **Sign the macOS binaries.** See "macOS signing and notarization". The certificate has to be a Developer ID Application certificate from our Apple Developer account, in three secrets of the `release` environment. Until they exist, every tagged release fails in the macOS builds before it publishes anything.
 5. **Set up Windows signing.** See "Windows signing". Until it is set up, every tagged release fails before it publishes anything.
 
 ## Publishing to npm
@@ -148,8 +149,8 @@ Every new version has a new hash, so after every upgrade macOS asks for the logi
 ### What signing needs
 
 1. Our membership in the Apple Developer Program.
-2. A **Developer ID Application** certificate, exported from Keychain Access with its private key as a `.p12` file with a password.
-3. Three repository secrets:
+2. A **Developer ID Application** certificate, exported from Keychain Access with its private key as a `.p12` file with a password. It has to be this type: an Apple Development, Apple Distribution or Developer ID Installer certificate signs too, but the release's check below rejects it, and macOS does not trust such a signature on a downloaded program.
+3. Three **environment secrets in the `release` environment** (the one Windows signing uses; see "Windows signing"). The build jobs run in that environment, which only `v*` tags can use, so pull requests and branches never see the certificate. Repository secrets would work as well, but would be readable by any workflow.
 
    | Secret | Value |
    | --- | --- |
@@ -161,13 +162,33 @@ Every new version has a new hash, so after every upgrade macOS asks for the logi
 
 The certificate can be the one `bugsplat-apple` signs with. That repository keeps it in the secrets `BUILD_CERTIFICATE_BASE64` and `P12_PASSWORD`; GitHub never shows a secret's value again, so add the same two values here under dist's names, plus the identity.
 
-Add the secrets before you push a release tag. dist reads an unset GitHub secret as an empty value and tries to sign with it. We read this in dist 0.34.0's source and have not run it.
-
 `github-build-setup` adds the step in `.github/release-build-setup.yml` to the release build. The step sets `CODESIGN_OPTIONS=runtime`, which makes dist sign with the hardened runtime. Apple's notary service rejects a binary without it.
 
-With signing on, dist runs `codesign` on the two macOS binaries during the release build. The "Build release artifacts" workflow never receives the secrets, so its macOS binaries stay unsigned. To see a signed build before the real release, push a prerelease tag (step 3 of the checklist).
+With signing on, dist runs `codesign` on each macOS binary during the release build, before it archives the binary and writes its checksum. The "Build release artifacts" workflow never receives the secrets, so its macOS binaries stay unsigned. To see a signed build before the real release, push a prerelease tag (step 3 of the checklist).
 
-Check a signed binary with:
+### When the secrets are missing
+
+Add the three secrets before you push a release tag. What dist 0.34.0 does depends on whether a variable is unset or empty (`Codesign::new` and `Keychain` in [`cargo-dist/src/sign/macos.rs`](https://github.com/axodotdev/cargo-dist/blob/v0.34.0/cargo-dist/src/sign/macos.rs)):
+
+- **Unset**, as in "Build release artifacts": dist logs `CODESIGN_IDENTITY is missing` (and the same for each other missing variable), skips signing, and the build succeeds unsigned.
+- **Empty**, as in a tagged release without the secrets: `v-release.yml` sets the three variables from `secrets`, and GitHub gives a secret that does not exist the empty string, so the variables are set. dist then signs: the empty certificate decodes as valid, empty base64, dist creates a temporary keychain, and `security import` of the empty `.p12` fails. `dist build` stops with `failed to import certificate` in both macOS build jobs, so `host` never runs and nothing is published. The other targets build normally.
+- **Wrong**: a value that is not base64 stops the build with `We failed to decode the certificate stored in the CODESIGN_CERTIFICATE environment variable`; a wrong password fails the same `security import`; an identity that is not in the certificate fails `codesign`.
+
+We read this in the source and have not run a release without the secrets. If dist ever let one through unsigned, `verify-macos-signatures` would still stop it.
+
+### The release's check
+
+`custom-verify-macos-signatures` (`.github/workflows/verify-macos-signatures.yml`, listed in `global-artifacts-jobs`) runs on one macOS runner after the builds and before `host`. For each macOS archive in the plan, `.github/scripts/verify-macos-signatures.sh` checks that the archive matches its `.sha256` and that every Mach-O file in it:
+
+- passes `codesign --verify --strict`;
+- has a designated requirement that names a team identifier (`certificate leaf[subject.OU] = <team ID>`). The linker's ad hoc signature on the Apple silicon build passes `--verify`; its requirement is only a `cdhash`;
+- was signed by a `Developer ID Application` certificate, with the hardened runtime.
+
+`host` runs only if the check passed. "Build release artifacts" runs the same script on its unsigned builds and fails if the script accepts them.
+
+### Check a signed binary
+
+By hand, on a Mac:
 
 ```bash
 codesign --verify --strict --verbose=2 bugsplat
@@ -176,7 +197,7 @@ codesign -d -r- bugsplat
 
 The second command has to print a requirement that contains `identifier bugsplat` and your team ID, with no `cdhash`.
 
-We have not signed a build, because we have no certificate. Everything in this section comes from dist 0.34.0's source and from a dry run of `dist generate`.
+We have not signed a build, because we have no certificate. Everything in this section comes from dist 0.34.0's source and `dist generate`; the check script has only been run against unsigned and ad hoc signed builds.
 
 ### Notarization
 
@@ -251,7 +272,7 @@ We have not signed a build, because the signing account is not set up. Everythin
    git push origin v0.1.0
    ```
 
-5. **Watch the Release workflow** with `gh run watch`. It builds the five targets, signs and checks the Windows files, and creates the GitHub Release.
+5. **Watch the Release workflow** with `gh run watch`. It builds the five targets, signs and checks the Windows and macOS files, and creates the GitHub Release.
 6. **Check the GitHub Release.** It has the files listed under "What a release contains".
 7. **Publish the npm package** with the two commands under "Publishing to npm", then check it in an empty folder:
 
@@ -271,5 +292,5 @@ npm never lets a version number be reused, so a release that published a broken 
 
 - Rust is pinned in `rust-toolchain.toml`. CI, the release builds, and your machine all read that file.
 - The C and C++ toolchain of the Linux builds is pinned by the image digests under `[dist.github-custom-runners]` in `dist-workspace.toml`. See "The Linux build image".
-- dist is pinned by `cargo-dist-version` in `dist-workspace.toml`. Install the same version locally before you run `dist generate`, because the release workflow fails when `v-release.yml` differs from what its dist version generates.
+- dist is pinned by `cargo-dist-version` in `dist-workspace.toml`. Install the same version locally before you run `dist generate`, because the release workflow fails when `v-release.yml` differs from what its dist version generates. The Linux job of CI runs `dist generate --check` with that version, so a pull request that leaves the file out of date fails.
 - The actions in `v-release.yml` are pinned to commits under `[dist.github-action-commits]` in `dist-workspace.toml`. Dependabot does not update that workflow; change the pins there and run `dist generate`.

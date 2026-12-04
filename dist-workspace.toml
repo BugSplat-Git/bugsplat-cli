@@ -35,16 +35,17 @@ install-updater = false
 npm-scope = "@bugsplat"
 npm-package = "cli"
 
-# macOS signing with the Developer ID certificate in the repository's secrets (RELEASING.md).
-# The build-setup step makes dist sign with the hardened runtime.
+# macOS signing with the Developer ID certificate in the `release` environment's secrets
+# (RELEASING.md). The build-setup step makes dist sign with the hardened runtime.
 macos-sign = true
 github-build-setup = "../release-build-setup.yml"
 
 # dist signs Windows executables only on an x64 Windows host and skips them silently anywhere
-# else. This job runs before `host` and fails the release unless every Windows executable in
-# the archives is validly signed and timestamped.
-global-artifacts-jobs = ["./verify-windows-signatures"]
-github-custom-job-permissions = { "verify-windows-signatures" = { contents = "read" } }
+# else, and leaves a macOS binary unsigned when the signing variables are unset. These jobs
+# run before `host` and fail the release unless every Windows executable is validly signed
+# and timestamped and every macOS binary is signed with a Developer ID certificate.
+global-artifacts-jobs = ["./verify-windows-signatures", "./verify-macos-signatures"]
+github-custom-job-permissions = { "verify-windows-signatures" = { contents = "read" }, "verify-macos-signatures" = { contents = "read" } }
 
 # The Linux builds run in a container with a C++ compiler for musl. Breakpad .sym generation
 # (symbolic-demangle) compiles C++, and Ubuntu's musl-tools has only the C compiler `musl-gcc`.

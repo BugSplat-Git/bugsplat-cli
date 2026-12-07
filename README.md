@@ -85,7 +85,7 @@ bugsplat reports replay --file report.zip -o r.html # a crash report archive (.z
 bugsplat --json reports replay 42                   # also print frames, start, end, durationSeconds, invalidSlots
 ```
 
-The page makes no network requests. An existing page or folder of frames is only replaced with `--force`. Electron apps record their window with rrweb instead; the CLI prints what such a recording holds (`--json`) but doesn't save it yet, so watch it on the crash's page in BugSplat.
+The page and the frames are the same ones the crash's page in BugSplat saves with Download recording, and the page makes no network requests. An existing page or folder of frames is only replaced with `--force`. Electron apps record their window with rrweb instead; the CLI prints what such a recording holds (`--json`) but doesn't save it yet, so use Download recording on the crash's page.
 
 ## Use in CI
 

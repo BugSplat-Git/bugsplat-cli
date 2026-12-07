@@ -4,12 +4,6 @@ pub fn iso(micros: i64) -> String {
     format!("{date}T{h:02}:{m:02}:{s:02}.{ms:03}Z")
 }
 
-/// `20261207T091700.250Z`: the basic ISO 8601 form, which every file system accepts.
-pub fn iso_basic(micros: i64) -> String {
-    let (date, (h, m, s, ms)) = parts(micros);
-    format!("{}T{h:02}{m:02}{s:02}.{ms:03}Z", date.replace('-', ""))
-}
-
 fn parts(micros: i64) -> (String, (i64, i64, i64, i64)) {
     let days = micros.div_euclid(86_400_000_000);
     let of_day = micros.rem_euclid(86_400_000_000);
@@ -46,7 +40,6 @@ mod tests {
         assert_eq!(iso(1_796_688_001_000_250), "2026-12-08T00:00:01.000Z");
         assert_eq!(iso(951_782_400_123_456), "2000-02-29T00:00:00.123Z");
         assert_eq!(iso(-1), "1969-12-31T23:59:59.999Z");
-        assert_eq!(iso_basic(1_796_688_002_250_250), "20261208T000002.250Z");
     }
 
     #[test]

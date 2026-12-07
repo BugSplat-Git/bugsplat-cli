@@ -23,7 +23,7 @@ use crate::output;
 
 const MAX_ARCHIVE: u64 = 4 * 1024 * 1024 * 1024;
 
-const RRWEB_HTML: &str = "This session replay is an rrweb recording of the app's window, which the CLI can't save as a page yet. Watch it on the crash's page in BugSplat, which can also export it.";
+const RRWEB_HTML: &str = "This session replay is an rrweb recording of the app's window, which the CLI can't save yet. Open the crash's page in BugSplat to watch it, or use Download recording there to save it as a page.";
 const RRWEB_FRAMES: &str = "--format frames is for recordings made of screenshots; this session replay is an rrweb recording of the app's window. Watch it on the crash's page in BugSplat.";
 const LEGACY: &str = "This session replay was recorded by a pre-release SDK in a format the CLI doesn't read. Watch it on the crash's page in BugSplat.";
 
@@ -31,7 +31,7 @@ const LEGACY: &str = "This session replay was recorded by a pre-release SDK in a
 #[command(after_help = "\
 Examples:
   bugsplat reports replay 42                    write crash-42-replay.html
-  bugsplat reports replay 42 --format frames    write crash-42-replay/ with frame-NNN-<time>.jpg and frames.json
+  bugsplat reports replay 42 --format frames    write crash-42-replay/ with frame-NNN-<time>.jpg files and frames.json
   bugsplat reports replay --file report.zip -o replay.html")]
 pub struct Args {
     /// Crash id, from `reports list` or `groups get`
@@ -289,12 +289,17 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
         invalid_slots: replay.invalid_slots,
     };
 
+    let title = match (&args.file, args.id) {
+        (Some(path), _) => format!(
+            "Session replay from {}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        (None, id) => format!("Session replay for crash {}", id.unwrap_or_default()),
+    };
+    let data = html::export_data(&replay, &title, now_micros());
     match args.format {
-        Format::Html => {
-            let page = html::page(&replay);
-            write_file(output, page.as_bytes())?;
-        }
-        Format::Frames => write_frame_folder(&replay, &summary, output, args.force)?,
+        Format::Html => write_file(output, html::page(&data).as_bytes())?,
+        Format::Frames => write_frame_folder(&replay, &data, output, args.force)?,
     }
 
     if ctx.config.is_json() {
@@ -327,26 +332,16 @@ fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::write(path, bytes)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FrameFile {
-    file: String,
-    time: String,
-    width: u16,
-    height: u16,
+fn now_micros() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64 * 1000)
 }
 
-fn frame_file_name(index: usize, frame: &bsr::Frame) -> String {
-    format!(
-        "frame-{:03}-{}.jpg",
-        index + 1,
-        time::iso_basic(frame.capture_time_micros)
-    )
-}
-
+/// The same files the web app's "Download recording" puts in its zip.
 fn write_frame_folder(
     replay: &bsr::Replay,
-    summary: &FramesSummary,
+    data: &Value,
     output: &Path,
     force: bool,
 ) -> anyhow::Result<()> {
@@ -362,34 +357,20 @@ fn write_frame_folder(
             }
         }
     }
-    let mut frames = Vec::new();
-    for (index, frame) in replay.frames.iter().enumerate() {
-        let file = frame_file_name(index, frame);
+    let mut files = Vec::new();
+    for (index, (frame, described)) in replay
+        .frames
+        .iter()
+        .zip(data["frames"].as_array().into_iter().flatten())
+        .enumerate()
+    {
+        let file = html::frame_file_name(index, described);
         fs::write(output.join(&file), frame.data)?;
-        frames.push(FrameFile {
-            file,
-            time: time::iso(frame.capture_time_micros),
-            width: frame.width,
-            height: frame.height,
-        });
+        files.push(file);
     }
-    let header = &replay.header;
-    let document = serde_json::json!({
-        "sdk": header.sdk,
-        "sdkVersion": header.sdk_version,
-        "intervalMs": header.interval_ms,
-        "maxWidth": header.max_width,
-        "maxHeight": header.max_height,
-        "sessionStart": time::iso(header.session_start_micros),
-        "start": summary.start,
-        "end": summary.end,
-        "durationSeconds": summary.duration_seconds,
-        "invalidSlots": summary.invalid_slots,
-        "frames": frames,
-    });
     fs::write(
         output.join("frames.json"),
-        serde_json::to_string_pretty(&document)? + "\n",
+        serde_json::to_string_pretty(&html::frames_json(data, &files))?,
     )?;
     Ok(())
 }

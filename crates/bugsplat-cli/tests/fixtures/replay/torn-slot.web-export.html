@@ -1,0 +1,310 @@
+<!doctype html>
+<!--
+  BugSplat session replay viewer (frames). Shared by the BugSplat web app and the BugSplat CLI.
+  Data contract: replace the placeholder inside the bugsplat-replay-data script element with the replay JSON, with
+  every "<" written as \u003c. See the README next to the golden test vectors for the JSON shape.
+  The page makes no network requests; its Content-Security-Policy only allows the inline script below (pinned by hash)
+  and data: images. If you change the script, update the hash.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-+6V3N1fbyXNNmw2zcy5NPJXrFHYlHE/6wSH5w+oWtsw='; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>BugSplat session replay</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f4f5f7;
+        --panel: #fff;
+        --border: #d9dce1;
+        --text: #1f2328;
+        --muted: #646b75;
+        --accent: #3b4cca;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f141c;
+          --panel: #161c26;
+          --border: #2c3442;
+          --text: #e6e9ee;
+          --muted: #98a1ad;
+          --accent: #6f7cf0;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        font:
+          14px/1.4 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      main {
+        max-width: 860px;
+        margin: 0 auto;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      h1 {
+        margin: 0;
+        font-size: 15px;
+      }
+      .meta {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .body {
+        padding: 16px;
+      }
+      .viewport {
+        position: relative;
+        background: #000;
+        border-radius: 6px;
+        overflow: hidden;
+        aspect-ratio: 16 / 9;
+      }
+      .viewport:focus-visible,
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .viewport img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+      .badge {
+        position: absolute;
+        right: 8px;
+        bottom: 8px;
+        padding: 2px 8px;
+        border-radius: 4px;
+        background: rgba(0, 0, 0, 0.65);
+        color: #fff;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      button {
+        width: 36px;
+        height: 36px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--panel);
+        color: var(--text);
+        font-size: 14px;
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      input[type='range'] {
+        flex: 1;
+        min-width: 0;
+        accent-color: var(--accent);
+      }
+      .position {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        min-width: 150px;
+        font-variant-numeric: tabular-nums;
+      }
+      .offset {
+        font-weight: 600;
+      }
+      .time {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .empty {
+        padding: 48px 16px;
+        text-align: center;
+        color: var(--muted);
+      }
+      footer {
+        padding: 0 16px 12px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1 id="title">Session replay</h1>
+        <div class="meta" id="meta"></div>
+      </header>
+      <div class="body" id="body">
+        <div class="viewport" id="viewport" tabindex="0" role="img" aria-label="Session replay frame">
+          <img id="frame" alt="" />
+          <div class="badge" id="badge" aria-hidden="true"></div>
+        </div>
+        <div class="controls">
+          <button type="button" id="prev" aria-label="Previous frame" title="Previous frame">&#9198;</button>
+          <button type="button" id="play" class="primary" aria-label="Play" title="Play">&#9654;</button>
+          <button type="button" id="next" aria-label="Next frame" title="Next frame">&#9197;</button>
+          <input type="range" id="scrubber" aria-label="Frame" min="0" step="1" value="0" />
+          <div class="position">
+            <span class="offset" id="offset"></span>
+            <span class="time" id="time"></span>
+          </div>
+        </div>
+      </div>
+      <footer>Exported from BugSplat. Use Space to play or pause, the arrow keys to step, Home and End to jump.</footer>
+    </main>
+    <!-- prettier-ignore -->
+    <script type="application/json" id="bugsplat-replay-data">{"version":1,"kind":"frames","title":"Session replay for crash 42","sdk":"unity","intervalMs":1000,"width":16,"height":16,"generatedAt":"2026-12-07T12:00:00.000Z","frames":[{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMf/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k=","offsetMs":-11000,"capturedAt":"2026-12-08T00:00:01.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMv/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEsAAQEAAAAAAAAAAAAAAAAAAAAGAQEAAAAAAAAAAAAAAAAAAAAGEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAQAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AiwBQJf/Z","offsetMs":-10000,"capturedAt":"2026-12-08T00:00:02.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgM//gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAHAQEBAAAAAAAAAAAAAAAAAAAFBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AI4Av4p//9k=","offsetMs":-9000,"capturedAt":"2026-12-08T00:00:03.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgNP/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAHAQEBAAAAAAAAAAAAAAAAAAAFCBABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/ALEAn8o//9k=","offsetMs":-8000,"capturedAt":"2026-12-08T00:00:04.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgNf/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEsAAQEAAAAAAAAAAAAAAAAAAAAFAQEAAAAAAAAAAAAAAAAAAAAHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAQAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AkAFQ1v/Z","offsetMs":-7000,"capturedAt":"2026-12-08T00:00:05.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgNv/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGCBABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/ALMArT+//9k=","offsetMs":-6000,"capturedAt":"2026-12-08T00:00:06.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgN//gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k=","offsetMs":-5000,"capturedAt":"2026-12-08T00:00:07.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgOP/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEsAAQEAAAAAAAAAAAAAAAAAAAAGAQEAAAAAAAAAAAAAAAAAAAAGEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAQAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AiwBQJf/Z","offsetMs":-4000,"capturedAt":"2026-12-08T00:00:08.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgOf/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAHAQEBAAAAAAAAAAAAAAAAAAAFBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AI4Av4p//9k=","offsetMs":-3000,"capturedAt":"2026-12-08T00:00:09.000Z"},{"mime":"image/jpeg","data":"/9j//gAxQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMTD/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgUFBcUFxsbGxsbGyAeICEhISAgICAhISEkJCQqKiokJCQhISQkKCgqKi4vLisrKisvLzIyMjw8OTlGRkhWVmf/xABMAAEBAAAAAAAAAAAAAAAAAAAABwEBAQAAAAAAAAAAAAAAAAAABQgQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCxAJ/KP//Z","offsetMs":-2000,"capturedAt":"2026-12-08T00:00:10.000Z"},{"mime":"image/jpeg","data":"/9j//gAxQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMTH/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgUFBcUFxsbGxsbGyAeICEhISAgICAhISEkJCQqKiokJCQhISQkKCgqKi4vLisrKisvLzIyMjw8OTlGRkhWVmf/xABLAAEBAAAAAAAAAAAAAAAAAAAABQEBAAAAAAAAAAAAAAAAAAAABxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AJABUNb/2Q==","offsetMs":-1000,"capturedAt":"2026-12-08T00:00:11.000Z"},{"mime":"image/jpeg","data":"/9j//gAxQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMTL/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgUFBcUFxsbGxsbGyAeICEhISAgICAhISEkJCQqKiokJCQhISQkKCgqKi4vLisrKisvLzIyMjw8OTlGRkhWVmf/xABMAAEBAAAAAAAAAAAAAAAAAAAABgEBAQAAAAAAAAAAAAAAAAAABggQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCzAK0/v//Z","offsetMs":0,"capturedAt":"2026-12-08T00:00:12.000Z"}]}</script>
+    <script>
+      (function () {
+        var data = JSON.parse(document.getElementById('bugsplat-replay-data').textContent);
+        var mimes = { 'image/jpeg': true, 'image/png': true };
+        var frames = (data.frames || []).filter(function (frame) {
+          return frame && typeof frame.data === 'string' && mimes[frame.mime || 'image/jpeg'];
+        });
+        var el = function (id) {
+          return document.getElementById(id);
+        };
+        var interval = data.intervalMs > 0 ? data.intervalMs : 1000;
+        var index = frames.length - 1;
+        var timer = null;
+
+        el('title').textContent = data.title || 'Session replay';
+        document.title = data.title || 'BugSplat session replay';
+        el('meta').textContent = [
+          frames.length + (frames.length === 1 ? ' frame' : ' frames'),
+          data.sdk,
+          data.generatedAt ? 'exported ' + data.generatedAt : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        if (data.width > 0 && data.height > 0) {
+          el('viewport').style.aspectRatio = data.width + ' / ' + data.height;
+        }
+        if (!frames.length) {
+          el('body').innerHTML = '';
+          var empty = document.createElement('div');
+          empty.className = 'empty';
+          empty.textContent = 'This recording has no frames.';
+          el('body').appendChild(empty);
+          return;
+        }
+
+        var formatOffset = function (ms) {
+          if (typeof ms !== 'number') return '';
+          var seconds = Math.round(Math.abs(ms) / 100) / 10;
+          if (seconds === 0) return '0 s';
+          return (ms < 0 ? '−' : '+') + (Number.isInteger(seconds) ? seconds : seconds.toFixed(1)) + ' s';
+        };
+
+        var render = function () {
+          var frame = frames[index];
+          var position = index + 1 + ' / ' + frames.length;
+          el('frame').src = 'data:' + (frame.mime || 'image/jpeg') + ';base64,' + frame.data;
+          el('frame').alt = 'Frame ' + position;
+          el('offset').textContent = formatOffset(frame.offsetMs) || position;
+          el('time').textContent = (frame.capturedAt ? new Date(frame.capturedAt).toLocaleString() + ' · ' : '') + position;
+          el('badge').textContent = formatOffset(frame.offsetMs) || position;
+          el('scrubber').value = String(index);
+          el('scrubber').setAttribute(
+            'aria-valuetext',
+            'Frame ' + position + (frame.offsetMs != null ? ', ' + formatOffset(frame.offsetMs) + ' before the end' : ''),
+          );
+          el('prev').disabled = index === 0;
+          el('next').disabled = index === frames.length - 1;
+          el('play').disabled = frames.length < 2;
+          el('play').textContent = timer ? '⏸' : '▶';
+          el('play').setAttribute('aria-label', timer ? 'Pause' : 'Play');
+          el('play').title = timer ? 'Pause' : 'Play';
+        };
+
+        var pause = function () {
+          if (timer) clearTimeout(timer);
+          timer = null;
+        };
+        var tick = function () {
+          if (index >= frames.length - 1) {
+            pause();
+          } else {
+            index++;
+            timer = setTimeout(tick, interval);
+          }
+          render();
+        };
+        var togglePlay = function () {
+          if (timer) {
+            pause();
+          } else {
+            if (index >= frames.length - 1) index = 0;
+            timer = setTimeout(tick, interval);
+          }
+          render();
+        };
+        var seek = function (target) {
+          pause();
+          index = Math.max(0, Math.min(frames.length - 1, target));
+          render();
+        };
+
+        el('scrubber').max = String(frames.length - 1);
+        el('prev').addEventListener('click', function () {
+          seek(index - 1);
+        });
+        el('next').addEventListener('click', function () {
+          seek(index + 1);
+        });
+        el('play').addEventListener('click', togglePlay);
+        el('scrubber').addEventListener('input', function (event) {
+          seek(Number(event.target.value));
+        });
+        document.addEventListener('keydown', function (event) {
+          var tag = event.target && event.target.tagName;
+          if (tag === 'INPUT' || tag === 'BUTTON') return;
+          if (event.key === ' ' || event.key === 'k') togglePlay();
+          else if (event.key === 'ArrowLeft') seek(index - 1);
+          else if (event.key === 'ArrowRight') seek(index + 1);
+          else if (event.key === 'Home') seek(0);
+          else if (event.key === 'End') seek(frames.length - 1);
+          else return;
+          event.preventDefault();
+        });
+        render();
+      })();
+    </script>
+  </body>
+</html>

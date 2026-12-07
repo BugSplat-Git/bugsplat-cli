@@ -138,7 +138,7 @@ fn a_bsr_file_becomes_a_page_that_plays_offline() {
     assert!(run.stdout.contains("frames    20"), "{}", run.stdout);
 
     let page = std::fs::read_to_string(dir.path().join("wrapped-ring-replay.html")).unwrap();
-    assert_eq!(page.matches("\"data:image/jpeg;base64,").count(), 20);
+    assert_eq!(page.matches("\"mime\":\"image/jpeg\"").count(), 20);
     assert!(page.contains("default-src 'none'"));
     assert!(!page.contains("http://") && !page.contains("https://"));
 }
@@ -207,8 +207,10 @@ fn frames_are_written_from_the_top_level_replay_of_a_zip() {
         serde_json::from_slice(&std::fs::read(folder.join("frames.json")).unwrap()).unwrap();
     let frames = document["frames"].as_array().unwrap();
     assert_eq!(frames.len(), 5);
-    assert_eq!(frames[0]["file"], "frame-001-20261208T000002.250Z.jpg");
-    assert_eq!(frames[0]["time"], "2026-12-08T00:00:02.250Z");
+    assert_eq!(frames[0]["file"], "frame-001-2026-12-08T00-00-02.250Z.jpg");
+    assert_eq!(frames[0]["capturedAt"], "2026-12-08T00:00:02.250Z");
+    assert_eq!(frames[4]["offsetMs"], 0);
+    assert_eq!(document["title"], "Session replay from report.zip");
     assert_eq!(document["intervalMs"], 250);
     for frame in frames {
         let jpeg = std::fs::read(folder.join(frame["file"].as_str().unwrap())).unwrap();

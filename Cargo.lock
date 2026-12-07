@@ -405,6 +405,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
+ "base64 0.22.1",
  "bugsplat-auth",
  "bugsplat-core",
  "bugsplat-debugid",
@@ -414,6 +415,7 @@ dependencies = [
  "bugsplat-upload",
  "clap",
  "clap_complete",
+ "crc32fast",
  "flate2",
  "indicatif",
  "predicates",
@@ -424,6 +426,7 @@ dependencies = [
  "tokio",
  "url",
  "wiremock",
+ "zip 9.7.3",
 ]
 
 [[package]]

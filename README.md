@@ -46,6 +46,7 @@ The table lists the commands in the first release.
 | `bugsplat login`, `logout`, `whoami` | Sign in through your browser, sign out, and show who is signed in |
 | `bugsplat databases list` | List the databases you can open |
 | `bugsplat reports list`, `reports get <id>`, `reports reprocess <id>` | List crash reports, show one, or ask BugSplat to process one again |
+| `bugsplat reports replay <id>` | Save a crash's session replay as a page that plays offline, or with `--format frames` as its JPEG frames. `--file` reads a crash report archive on disk instead |
 | `bugsplat groups list`, `groups get <id>`, `groups set-status <id> <status>` | List crash groups, show one, or change its status |
 | `bugsplat versions list` | List application versions |
 | `bugsplat defects create`, `link`, `unlink` | File a crash group as a defect in your issue tracker, link it to a defect that already exists, or remove the link |
@@ -72,6 +73,19 @@ These options work with every command:
 | `--verbose` | | Print more detail about what the command is doing |
 
 Results go to stdout and errors go to stderr. The exit code is 0 for success, 1 for a failure, 2 for a usage error, and 3 when you are not signed in.
+
+## Session replays
+
+A crash report from a Unity or Unreal Engine app can carry a session replay, the last seconds on screen before the crash, as `bugsplat-replay.bsr`. `bugsplat reports replay` downloads the report and saves the replay:
+
+```bash
+bugsplat reports replay 42                          # crash-42-replay.html, plays offline in any browser
+bugsplat reports replay 42 --format frames          # crash-42-replay/: frame-001-<time>.jpg ... and frames.json
+bugsplat reports replay --file report.zip -o r.html # a crash report archive (.zip or .uecrash) or a .bsr on disk
+bugsplat --json reports replay 42                   # also print frames, start, end, durationSeconds, invalidSlots
+```
+
+The page makes no network requests. An existing page or folder of frames is only replaced with `--force`. Electron apps record their window with rrweb instead; the CLI prints what such a recording holds (`--json`) but doesn't save it yet, so watch it on the crash's page in BugSplat.
 
 ## Use in CI
 

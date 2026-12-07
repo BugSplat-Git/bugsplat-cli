@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session replay</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 16px; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+  .stage { width: min(100%, 1280px); background: #000; display: flex; justify-content: center; border-radius: 6px; overflow: hidden; }
+  .stage img { max-width: 100%; max-height: 75vh; image-rendering: auto; }
+  .controls { width: min(100%, 1280px); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .controls input[type=range] { flex: 1; min-width: 160px; }
+  .meta { width: min(100%, 1280px); font-size: 13px; opacity: .75; }
+  button, select { font: inherit; padding: 4px 10px; }
+  output { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="stage"><img id="frame" alt="Session replay frame"></div>
+<div class="controls">
+  <button id="play" type="button">Play</button>
+  <button id="prev" type="button" aria-label="Previous frame">&#9664;</button>
+  <button id="next" type="button" aria-label="Next frame">&#9654;</button>
+  <input id="seek" type="range" min="0" value="0" aria-label="Frame">
+  <output id="position"></output>
+  <select id="speed" aria-label="Speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select>
+</div>
+<div class="meta" id="meta"></div>
+<script id="bugsplat-replay-data" type="application/json">__BUGSPLAT_REPLAY_DATA__</script>
+<script>
+(function () {
+  var data = JSON.parse(document.getElementById('bugsplat-replay-data').textContent);
+  var frames = data.frames || [];
+  var img = document.getElementById('frame');
+  var seek = document.getElementById('seek');
+  var play = document.getElementById('play');
+  var position = document.getElementById('position');
+  var speed = document.getElementById('speed');
+  var index = 0;
+  var timer = null;
+
+  function offset(i) { return (frames[i].offsetMs || 0) / 1000; }
+  function show(i) {
+    index = Math.max(0, Math.min(frames.length - 1, i));
+    var frame = frames[index];
+    if (frame.src.indexOf('data:image/jpeg;base64,') === 0) img.src = frame.src;
+    seek.value = String(index);
+    position.textContent = (index + 1) + ' / ' + frames.length + '  ' + offset(index).toFixed(1) + ' s  ' + frame.time;
+  }
+  function stop() { clearTimeout(timer); timer = null; play.textContent = 'Play'; }
+  function tick() {
+    if (index >= frames.length - 1) { stop(); return; }
+    var wait = (frames[index + 1].offsetMs - frames[index].offsetMs) || data.intervalMs || 1000;
+    timer = setTimeout(function () { show(index + 1); tick(); }, Math.max(16, wait / Number(speed.value)));
+  }
+
+  seek.max = String(Math.max(0, frames.length - 1));
+  seek.addEventListener('input', function () { stop(); show(Number(seek.value)); });
+  document.getElementById('prev').addEventListener('click', function () { stop(); show(index - 1); });
+  document.getElementById('next').addEventListener('click', function () { stop(); show(index + 1); });
+  play.addEventListener('click', function () {
+    if (timer) { stop(); return; }
+    if (index >= frames.length - 1) show(0);
+    play.textContent = 'Pause';
+    tick();
+  });
+  document.getElementById('meta').textContent =
+    [data.sdk && (data.sdk + ' ' + (data.sdkVersion || '')).trim(), data.start + ' to ' + data.end,
+     frames.length + ' frames', data.invalidSlots ? data.invalidSlots + ' damaged frames skipped' : '']
+      .filter(Boolean).join(' · ');
+  if (frames.length) show(0);
+})();
+</script>
+</body>
+</html>

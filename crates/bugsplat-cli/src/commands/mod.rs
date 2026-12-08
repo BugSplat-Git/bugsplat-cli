@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod breadcrumbs;
 pub mod completions;
 pub mod databases;
 pub mod defects;

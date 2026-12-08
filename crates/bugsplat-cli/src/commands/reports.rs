@@ -1,11 +1,11 @@
-//! `reports`: `list-reports`, `get-report` and `reprocess-report`, and `replay`.
+//! `reports`: `list-reports`, `get-report` and `reprocess-report`, `replay` and `breadcrumbs`.
 //! https://github.com/BugSplat-Git/bugsplat-cli/issues/4
 
 use bugsplat_core::Error;
 use clap::{Args, Subcommand};
 
-use super::replay;
 use super::tool::{self, FILTER_HELP, ToolArguments};
+use super::{breadcrumbs, replay};
 use crate::context::Context;
 use crate::output::confirm;
 
@@ -21,6 +21,8 @@ pub enum ReportsCommand {
     /// Save a crash's session replay, the last seconds on screen before the crash, as a page
     /// that plays offline or as its JPEG frames
     Replay(replay::Args),
+    /// Print the breadcrumbs and log lines the app recorded before a crash
+    Breadcrumbs(breadcrumbs::Args),
 }
 
 #[derive(Debug, Args)]
@@ -137,5 +139,6 @@ pub async fn run(command: ReportsCommand, ctx: &Context) -> anyhow::Result<()> {
             tool::call(ctx, "reprocess-report", arguments).await
         }
         ReportsCommand::Replay(args) => replay::run(args, ctx).await,
+        ReportsCommand::Breadcrumbs(args) => breadcrumbs::run(args, ctx).await,
     }
 }

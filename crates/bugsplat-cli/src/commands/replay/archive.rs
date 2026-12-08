@@ -1,5 +1,5 @@
-//! Finds the session replay files in a crash report archive: a zip, or the compressed
-//! container Unreal Engine's crash reporter uploads (`.uecrash`). Only the replay files are
+//! Finds the session replay and breadcrumb files in a crash report archive: a zip, or the
+//! compressed container Unreal Engine's crash reporter uploads (`.uecrash`). Only those files are
 //! kept, each read up to a size limit, and their names are only compared, never used as paths.
 
 use std::collections::HashMap;
@@ -12,11 +12,14 @@ use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
 
 pub const BSR_NAME: &str = "bugsplat-replay.bsr";
 pub const MANIFEST_NAME: &str = "bugsplat-replay.json";
+pub const BSB_NAME: &str = "bugsplat-breadcrumbs.bsb";
+pub const BREADCRUMBS_NDJSON_NAME: &str = "bugsplat-breadcrumbs.ndjson";
 
 const MAX_BSR: u64 = 16 * 1024 * 1024;
 const MAX_MANIFEST: u64 = 1024 * 1024;
 const MAX_SEGMENT: u64 = 64 * 1024 * 1024;
 const MAX_SEGMENTS: usize = 8;
+pub const MAX_BREADCRUMBS: u64 = 16 * 1024 * 1024;
 const MAX_UECRASH_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
 
 const UE5_MARKER: &[u8; 3] = b"CR1";
@@ -32,6 +35,8 @@ pub struct ReplayFiles {
     /// Keyed by lowercase file name.
     pub segments: HashMap<String, Vec<u8>>,
     pub legacy_frames: usize,
+    /// The breadcrumb file's lowercase name and bytes.
+    pub breadcrumbs: Option<(String, Vec<u8>)>,
 }
 
 enum Wanted {
@@ -39,6 +44,7 @@ enum Wanted {
     Manifest,
     Segment,
     LegacyFrame,
+    Breadcrumbs,
 }
 
 impl Wanted {
@@ -49,6 +55,9 @@ impl Wanted {
         }
         if name == MANIFEST_NAME {
             return Some(Self::Manifest);
+        }
+        if name == BSB_NAME || name == BREADCRUMBS_NDJSON_NAME {
+            return Some(Self::Breadcrumbs);
         }
         let numbered = |suffix: &str| {
             name.strip_prefix("bugsplat-replay-")
@@ -70,6 +79,7 @@ impl Wanted {
             Self::Manifest => MAX_MANIFEST,
             Self::Segment => MAX_SEGMENT,
             Self::LegacyFrame => 0,
+            Self::Breadcrumbs => MAX_BREADCRUMBS,
         }
     }
 }
@@ -157,6 +167,7 @@ impl ReplayFiles {
                 self.segments.len() < MAX_SEGMENTS && !self.segments.contains_key(name)
             }
             Wanted::LegacyFrame => true,
+            Wanted::Breadcrumbs => self.breadcrumbs.is_none(),
         }
     }
 
@@ -168,6 +179,7 @@ impl ReplayFiles {
                 self.segments.insert(name, bytes);
             }
             Wanted::LegacyFrame => self.legacy_frames += 1,
+            Wanted::Breadcrumbs => self.breadcrumbs = Some((name, bytes)),
         }
     }
 }
@@ -248,7 +260,7 @@ fn read_ue_container(mut input: impl Read) -> Result<ReplayFiles, Error> {
 
 fn unreadable() -> Error {
     Error::Other(
-        "The file is not a crash report archive the CLI can read: not a zip, a .uecrash, or a bugsplat-replay.bsr.".to_string(),
+        "The file is not a crash report archive the CLI can read: not a zip, a .uecrash, a bugsplat-replay.bsr or a breadcrumb file.".to_string(),
     )
 }
 
@@ -257,7 +269,7 @@ fn read_limited(input: impl Read, limit: u64, name: &str) -> Result<Vec<u8>, Err
     input.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(Error::Other(format!(
-            "{name} is larger than {} MiB, more than a session replay can be.",
+            "{name} is larger than {} MiB, more than the format allows.",
             limit / (1024 * 1024)
         )));
     }
@@ -326,6 +338,29 @@ pub(crate) mod tests {
         );
         let files = uecrash(zlib(&container));
         assert_eq!(files.bsr.as_deref(), Some(&b"BSREPLAY..."[..]));
+    }
+
+    #[test]
+    fn a_uecrash_yields_its_breadcrumbs() {
+        let container = ue_container(
+            &[
+                ("UEMinidump.dmp", &[7u8; 50]),
+                (
+                    "C:\\Saved\\Crashes\\Bugsplat-Breadcrumbs.bsb",
+                    b"BSCRUMBS...",
+                ),
+                ("bugsplat-breadcrumbs.ndjson", b"{}"),
+            ],
+            true,
+        );
+        let files = uecrash(zlib(&container));
+        assert_eq!(
+            files.breadcrumbs,
+            Some((
+                "bugsplat-breadcrumbs.bsb".to_string(),
+                b"BSCRUMBS...".to_vec()
+            ))
+        );
     }
 
     #[test]

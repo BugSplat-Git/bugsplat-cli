@@ -1,0 +1,8 @@
+{"kind":"header","format":"bugsplat-breadcrumbs","version":1,"sdk":"electron","sdkVersion":"1.4.0","sessionStartMs":1796650000000}
+{"kind":"breadcrumb","timeMs":1796650001000,"lastTimeMs":1796650001000,"repeat":1,"level":"info","category":"window","message":"Window created","data":{"id":1}}
+{"kind":"log","timeMs":1796650002500,"lastTimeMs":1796650004500,"repeat":3,"level":"warning","category":"console","message":"Deprecated API"}
+{"kind":"breadcrumb","timeMs":1796650003000,"message":"Opened settings"}
+{"kind":"metric","timeMs":1796650003500,"message":"unknown kind is skipped"}
+{"kind":"breadcrumb","message":"no time is skipped"}
+{"kind":"breadcrumb","timeMs":1796650006000,"level":"error","category":"network","message":"Request failed: GET https://example.com/api/orders","data":{"status":503}}
+{"kind":"log","timeMs":1796650007000,"level":"error","categ

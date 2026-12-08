@@ -1,4 +1,4 @@
-//! Finds the session replay files in a crash report archive: a zip, or the compressed
+//! Finds the replay files in a crash report archive: a zip, or the compressed
 //! container Unreal Engine's crash reporter uploads (`.uecrash`). Only the replay files are
 //! kept, each read up to a size limit, and their names are only compared, never used as paths.
 
@@ -257,7 +257,7 @@ fn read_limited(input: impl Read, limit: u64, name: &str) -> Result<Vec<u8>, Err
     input.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(Error::Other(format!(
-            "{name} is larger than {} MiB, more than a session replay can be.",
+            "{name} is larger than {} MiB, more than a replay can be.",
             limit / (1024 * 1024)
         )));
     }

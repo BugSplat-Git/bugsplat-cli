@@ -1,4 +1,4 @@
-//! `reports replay`: save a crash report's session replay, the last seconds on screen before
+//! `reports replay`: save a crash report's replay, the last seconds on screen before
 //! the crash, as a page that plays it offline or as its JPEG frames.
 
 mod archive;
@@ -23,9 +23,9 @@ use crate::output;
 
 const MAX_ARCHIVE: u64 = 4 * 1024 * 1024 * 1024;
 
-const RRWEB_HTML: &str = "This session replay is an rrweb recording of the app's window, which the CLI can't save yet. Open the crash's page in BugSplat to watch it, or use Download recording there to save it as a page.";
-const RRWEB_FRAMES: &str = "--format frames is for recordings made of screenshots; this session replay is an rrweb recording of the app's window. Watch it on the crash's page in BugSplat.";
-const LEGACY: &str = "This session replay was recorded by a pre-release SDK in a format the CLI doesn't read. Watch it on the crash's page in BugSplat.";
+const RRWEB_HTML: &str = "This replay is an rrweb recording of the app's window, which the CLI can't save yet. Open the crash's page in BugSplat to watch it, or use Download recording there to save it as a page.";
+const RRWEB_FRAMES: &str = "--format frames is for recordings made of screenshots; this replay is an rrweb recording of the app's window. Watch it on the crash's page in BugSplat.";
+const LEGACY: &str = "This replay was recorded by a pre-release SDK in a format the CLI doesn't read. Watch it on the crash's page in BugSplat.";
 
 #[derive(Debug, ClapArgs)]
 #[command(after_help = "\
@@ -104,7 +104,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
         Some(path) => path.display().to_string(),
         None => format!("Crash {}", args.id.unwrap_or_default()),
     };
-    Err(Error::Other(format!("{from} has no session replay.")).into())
+    Err(Error::Other(format!("{from} has no replay.")).into())
 }
 
 fn default_output(args: &Args) -> PathBuf {
@@ -174,7 +174,7 @@ async fn download(ctx: &Context, id: u64) -> anyhow::Result<ReplayFiles> {
     let archive = report.get("crashArchive").filter(|a| !a.is_null());
     let Some(archive) = archive else {
         return Err(Error::Other(format!(
-            "Crash {id} has no crash archive, so it has no session replay."
+            "Crash {id} has no crash archive, so it has no replay."
         ))
         .into());
     };
@@ -254,23 +254,21 @@ async fn download(ctx: &Context, id: u64) -> anyhow::Result<ReplayFiles> {
 
 fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyhow::Result<()> {
     let Some(replay) = bsr::read(blob) else {
-        return Err(Error::Other(format!(
-            "{} is damaged or not a session replay.",
-            archive::BSR_NAME
-        ))
-        .into());
+        return Err(
+            Error::Other(format!("{} is damaged or not a replay.", archive::BSR_NAME)).into(),
+        );
     };
     if replay.header.content_type != bsr::CONTENT_TYPE_JPEG {
         return Err(Error::Other(format!(
-            "The session replay's frames are not JPEG images (content type {}), which this version of the CLI can't read.",
+            "The replay's frames are not JPEG images (content type {}), which this version of the CLI can't read.",
             replay.header.content_type
         ))
         .into());
     }
     let (Some(first), Some(last)) = (replay.frames.first(), replay.frames.last()) else {
         let message = match replay.invalid_slots {
-            0 => "The session replay has no frames.".to_string(),
-            n => format!("The session replay has no complete frames ({n} damaged or cut off)."),
+            0 => "The replay has no frames.".to_string(),
+            n => format!("The replay has no complete frames ({n} damaged or cut off)."),
         };
         return Err(Error::Other(message).into());
     };
@@ -291,10 +289,10 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
 
     let title = match (&args.file, args.id) {
         (Some(path), _) => format!(
-            "Session replay from {}",
+            "Replay from {}",
             path.file_name().unwrap_or_default().to_string_lossy()
         ),
-        (None, id) => format!("Session replay for crash {}", id.unwrap_or_default()),
+        (None, id) => format!("Replay for crash {}", id.unwrap_or_default()),
     };
     let data = html::export_data(&replay, &title, now_micros());
     match args.format {

@@ -210,7 +210,7 @@ fn frames_are_written_from_the_top_level_replay_of_a_zip() {
     assert_eq!(frames[0]["file"], "frame-001-2026-12-08T00-00-02.250Z.jpg");
     assert_eq!(frames[0]["capturedAt"], "2026-12-08T00:00:02.250Z");
     assert_eq!(frames[4]["offsetMs"], 0);
-    assert_eq!(document["title"], "Session replay from report.zip");
+    assert_eq!(document["title"], "Replay from report.zip");
     assert_eq!(document["intervalMs"], 250);
     for frame in frames {
         let jpeg = std::fs::read(folder.join(frame["file"].as_str().unwrap())).unwrap();
@@ -319,11 +319,7 @@ fn an_archive_without_a_replay_says_so() {
     .unwrap();
     let run = run(dir.path(), &["reports", "replay", "--file", "report.zip"]);
     assert_eq!(run.code, 1);
-    assert!(
-        run.stderr.contains("has no session replay"),
-        "{}",
-        run.stderr
-    );
+    assert!(run.stderr.contains("has no replay"), "{}", run.stderr);
 }
 
 #[test]

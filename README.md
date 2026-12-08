@@ -46,7 +46,7 @@ The table lists the commands in the first release.
 | `bugsplat login`, `logout`, `whoami` | Sign in through your browser, sign out, and show who is signed in |
 | `bugsplat databases list` | List the databases you can open |
 | `bugsplat reports list`, `reports get <id>`, `reports reprocess <id>` | List crash reports, show one, or ask BugSplat to process one again |
-| `bugsplat reports replay <id>` | Save a crash's session replay as a page that plays offline, or with `--format frames` as its JPEG frames. `--file` reads a crash report archive on disk instead |
+| `bugsplat reports replay <id>` | Save a crash's replay as a page that plays offline, or with `--format frames` as its JPEG frames. `--file` reads a crash report archive on disk instead |
 | `bugsplat reports breadcrumbs <id>` | Print the breadcrumbs and log lines the app recorded before a crash, one line per entry, or with `--format json` as JSON. `--file` reads a breadcrumb file or a crash report archive on disk instead |
 | `bugsplat groups list`, `groups get <id>`, `groups set-status <id> <status>` | List crash groups, show one, or change its status |
 | `bugsplat versions list` | List application versions |
@@ -75,9 +75,9 @@ These options work with every command:
 
 Results go to stdout and errors go to stderr. The exit code is 0 for success, 1 for a failure, 2 for a usage error, and 3 when you are not signed in.
 
-## Session replays
+## Replays
 
-A crash report from a Unity or Unreal Engine app can carry a session replay, the last seconds on screen before the crash, as `bugsplat-replay.bsr`. `bugsplat reports replay` downloads the report and saves the replay:
+A crash report from a Unity or Unreal Engine app can carry a replay, the last seconds on screen before the crash, as `bugsplat-replay.bsr`. `bugsplat reports replay` downloads the report and saves it:
 
 ```bash
 bugsplat reports replay 42                          # crash-42-replay.html, plays offline in any browser
@@ -98,7 +98,7 @@ bugsplat reports breadcrumbs 42 --format json                  # the entries as 
 bugsplat reports breadcrumbs --file bugsplat-breadcrumbs.bsb   # a .bsb or .ndjson, or a crash report archive, on disk
 ```
 
-Times are seconds before the end of the session: the latest entry, or the last frame of the session replay when the report has one and it is later. A summary line goes to stderr, so the entries can be piped on their own.
+Times are seconds before the end of the session: the latest entry, or the last frame of the replay when the report has one and it is later. A summary line goes to stderr, so the entries can be piped on their own.
 
 ## Use in CI
 

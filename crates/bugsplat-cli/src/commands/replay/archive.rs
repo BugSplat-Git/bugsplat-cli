@@ -1,4 +1,4 @@
-//! Finds the session replay and breadcrumb files in a crash report archive: a zip, or the
+//! Finds the replay and breadcrumb files in a crash report archive: a zip, or the
 //! compressed container Unreal Engine's crash reporter uploads (`.uecrash`). Only those files are
 //! kept, each read up to a size limit, and their names are only compared, never used as paths.
 

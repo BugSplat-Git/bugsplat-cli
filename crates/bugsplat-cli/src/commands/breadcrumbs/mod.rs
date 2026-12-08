@@ -85,6 +85,11 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
         ))
         .into());
     };
+    if let (None, Some(id)) = (&args.file, args.id)
+        && breadcrumbs.entries.is_empty()
+    {
+        return Err(Error::Other(format!("Crash {id} has no breadcrumbs.")).into());
+    }
     let end_ms = breadcrumbs
         .entries
         .iter()

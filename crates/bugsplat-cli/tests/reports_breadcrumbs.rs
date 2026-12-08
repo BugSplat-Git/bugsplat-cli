@@ -150,6 +150,22 @@ fn repeats_truncation_and_skipped_entries_are_shown() {
 }
 
 #[test]
+fn an_empty_file_on_disk_prints_a_zero_entry_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = fixture("empty.bsb");
+    let run = run(
+        dir.path(),
+        &["reports", "breadcrumbs", "--file", file.to_str().unwrap()],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "");
+    assert_eq!(
+        run.stderr,
+        "empty.bsb: 0 breadcrumbs, 0 log lines from unity 5.2.0\n"
+    );
+}
+
+#[test]
 fn json_prints_the_normalized_model() {
     let dir = tempfile::tempdir().unwrap();
     let file = fixture("electron.ndjson");
@@ -400,12 +416,19 @@ async fn a_crash_id_downloads_the_archive_and_prints_its_breadcrumbs() {
         .unwrap();
     assert!(!download.headers.contains_key("authorization"));
 
-    let server = server_linking_an_archive(zip_of(&[("app.dmp", b"MDMP")])).await;
-    let run = run_against(&server, &["reports", "breadcrumbs", "42"]).await;
-    assert_eq!(run.code, 1);
-    assert!(
-        run.stderr.contains("Crash 42 has no breadcrumbs."),
-        "{}",
-        run.stderr
-    );
+    let empty = std::fs::read(fixture("empty.bsb")).unwrap();
+    for archive in [
+        zip_of(&[("app.dmp", b"MDMP")]),
+        zip_of(&[("app.dmp", b"MDMP"), ("bugsplat-breadcrumbs.bsb", &empty)]),
+    ] {
+        let server = server_linking_an_archive(archive).await;
+        let run = run_against(&server, &["reports", "breadcrumbs", "42"]).await;
+        assert_eq!(run.code, 1);
+        assert!(
+            run.stderr.contains("Crash 42 has no breadcrumbs."),
+            "{}",
+            run.stderr
+        );
+        assert_eq!(run.stdout, "");
+    }
 }

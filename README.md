@@ -47,6 +47,7 @@ The table lists the commands in the first release.
 | `bugsplat databases list` | List the databases you can open |
 | `bugsplat reports list`, `reports get <id>`, `reports reprocess <id>` | List crash reports, show one, or ask BugSplat to process one again |
 | `bugsplat reports replay <id>` | Save a crash's replay as a page that plays offline, or with `--format frames` as its JPEG frames. `--file` reads a crash report archive on disk instead |
+| `bugsplat reports breadcrumbs <id>` | Print the breadcrumbs and log lines the app recorded before a crash, one line per entry, or with `--format json` as JSON. `--file` reads a breadcrumb file or a crash report archive on disk instead |
 | `bugsplat groups list`, `groups get <id>`, `groups set-status <id> <status>` | List crash groups, show one, or change its status |
 | `bugsplat versions list` | List application versions |
 | `bugsplat defects create`, `link`, `unlink` | File a crash group as a defect in your issue tracker, link it to a defect that already exists, or remove the link |
@@ -86,6 +87,18 @@ bugsplat --json reports replay 42                   # also print frames, start, 
 ```
 
 The page and the frames are the same ones the crash's page in BugSplat saves with Download recording, and the page makes no network requests. An existing page or folder of frames is only replaced with `--force`. Electron apps record their window with rrweb instead; the CLI prints what such a recording holds (`--json`) but doesn't save it yet, so use Download recording on the crash's page.
+
+## Breadcrumbs
+
+A crash report can also carry breadcrumbs, the markers and log lines the app recorded before the crash, as `bugsplat-breadcrumbs.bsb` (Unity, Unreal Engine and native apps) or `bugsplat-breadcrumbs.ndjson` (Electron). `bugsplat reports breadcrumbs` downloads the report and prints them, oldest first:
+
+```bash
+bugsplat reports breadcrumbs 42                                # time before the end, level, kind, category, message, repeats, data
+bugsplat reports breadcrumbs 42 --format json                  # the entries as JSON
+bugsplat reports breadcrumbs --file bugsplat-breadcrumbs.bsb   # a .bsb or .ndjson, or a crash report archive, on disk
+```
+
+Times are seconds before the end of the session: the latest entry, or the last frame of the replay when the report has one and it is later. A summary line goes to stderr, so the entries can be piped on their own.
 
 ## Use in CI
 

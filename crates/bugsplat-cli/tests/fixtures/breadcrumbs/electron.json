@@ -1,0 +1,63 @@
+{
+  "valid": true,
+  "sdk": "electron",
+  "sdkVersion": "1.4.0",
+  "sessionStartUs": 1796650000000000,
+  "sessionId": "",
+  "invalidSlots": 3,
+  "skippedLanes": 0,
+  "entries": [
+    {
+      "kind": "breadcrumb",
+      "seq": 1,
+      "timeUs": 1796650001000000,
+      "lastTimeUs": 1796650001000000,
+      "repeat": 1,
+      "level": "info",
+      "category": "window",
+      "message": "Window created",
+      "data": {
+        "id": 1
+      },
+      "truncated": false
+    },
+    {
+      "kind": "log",
+      "seq": 2,
+      "timeUs": 1796650002500000,
+      "lastTimeUs": 1796650004500000,
+      "repeat": 3,
+      "level": "warning",
+      "category": "console",
+      "message": "Deprecated API",
+      "data": null,
+      "truncated": false
+    },
+    {
+      "kind": "breadcrumb",
+      "seq": 3,
+      "timeUs": 1796650003000000,
+      "lastTimeUs": 1796650003000000,
+      "repeat": 1,
+      "level": "info",
+      "category": "default",
+      "message": "Opened settings",
+      "data": null,
+      "truncated": false
+    },
+    {
+      "kind": "breadcrumb",
+      "seq": 6,
+      "timeUs": 1796650006000000,
+      "lastTimeUs": 1796650006000000,
+      "repeat": 1,
+      "level": "error",
+      "category": "network",
+      "message": "Request failed: GET https://example.com/api/orders",
+      "data": {
+        "status": 503
+      },
+      "truncated": false
+    }
+  ]
+}

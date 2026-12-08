@@ -1,11 +1,11 @@
 //! `reports replay`: save a crash report's replay, the last seconds on screen before
 //! the crash, as a page that plays it offline or as its JPEG frames.
 
-mod archive;
-mod bsr;
+pub(crate) mod archive;
+pub(crate) mod bsr;
 mod html;
 mod rrweb;
-mod time;
+pub(crate) mod time;
 
 use std::fs;
 use std::io::Write;
@@ -80,7 +80,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
 
     let files = match (&args.file, args.id) {
         (Some(path), _) => read_file(path.clone()).await?,
-        (None, Some(id)) => download(ctx, id).await?,
+        (None, Some(id)) => download(ctx, id, "replay").await?,
         (None, None) => unreachable!("clap requires an id or --file"),
     };
 
@@ -163,8 +163,8 @@ async fn read_file(path: PathBuf) -> anyhow::Result<ReplayFiles> {
 }
 
 /// `get-report` links the archive the app uploaded; the link is signed, so it is fetched
-/// without the bearer token and never printed.
-async fn download(ctx: &Context, id: u64) -> anyhow::Result<ReplayFiles> {
+/// without the bearer token and never printed. `what` names what the caller looks for in it.
+pub(crate) async fn download(ctx: &Context, id: u64, what: &str) -> anyhow::Result<ReplayFiles> {
     let report = tool::call_for_json(
         ctx,
         "get-report",
@@ -174,7 +174,7 @@ async fn download(ctx: &Context, id: u64) -> anyhow::Result<ReplayFiles> {
     let archive = report.get("crashArchive").filter(|a| !a.is_null());
     let Some(archive) = archive else {
         return Err(Error::Other(format!(
-            "Crash {id} has no crash archive, so it has no replay."
+            "Crash {id} has no crash archive, so it has no {what}."
         ))
         .into());
     };

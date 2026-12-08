@@ -119,7 +119,7 @@ mod tests {
         for name in ["wrapped-ring", "torn-slot"] {
             let blob = fixture(&format!("{name}.bsr"));
             let replay = super::super::bsr::read(&blob).unwrap();
-            let data = export_data(&replay, "Session replay for crash 42", GENERATED_AT);
+            let data = export_data(&replay, "Replay for crash 42", GENERATED_AT);
             let expected = String::from_utf8(fixture(&format!("{name}.web-export.html"))).unwrap();
             assert!(page(&data) == expected, "{name}: page differs");
 

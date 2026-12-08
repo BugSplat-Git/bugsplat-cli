@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  BugSplat session replay viewer (frames). Shared by the BugSplat web app and the BugSplat CLI.
+  BugSplat replay viewer (frames). Shared by the BugSplat web app and the BugSplat CLI.
   Data contract: replace the placeholder inside the bugsplat-replay-data script element with the replay JSON, with
   every "<" written as \u003c. See the README next to the golden test vectors for the JSON shape.
   The page makes no network requests; its Content-Security-Policy only allows the inline script below (pinned by hash)
@@ -11,11 +11,11 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-+6V3N1fbyXNNmw2zcy5NPJXrFHYlHE/6wSH5w+oWtsw='; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-+GDFIKqKx3nRdLSrEHB6cXMitmCPFrVHp/ZVAf03Jjs='; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <title>BugSplat session replay</title>
+    <title>BugSplat replay</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -167,11 +167,11 @@
   <body>
     <main>
       <header>
-        <h1 id="title">Session replay</h1>
+        <h1 id="title">Replay</h1>
         <div class="meta" id="meta"></div>
       </header>
       <div class="body" id="body">
-        <div class="viewport" id="viewport" tabindex="0" role="img" aria-label="Session replay frame">
+        <div class="viewport" id="viewport" tabindex="0" role="img" aria-label="Replay frame">
           <img id="frame" alt="" />
           <div class="badge" id="badge" aria-hidden="true"></div>
         </div>
@@ -189,13 +189,14 @@
       <footer>Exported from BugSplat. Use Space to play or pause, the arrow keys to step, Home and End to jump.</footer>
     </main>
     <!-- prettier-ignore -->
-    <script type="application/json" id="bugsplat-replay-data">{"version":1,"kind":"frames","title":"Session replay for crash 42","sdk":"unity","intervalMs":1000,"width":16,"height":16,"generatedAt":"2026-12-07T12:00:00.000Z","frames":[{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMf/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k=","offsetMs":-11000,"capturedAt":"2026-12-08T00:00:01.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMv/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEsAAQEAAAAAAAAAAAAAAAAAAAAGAQEAAAAAAAAAAAAAAAAAAAAGEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAQAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AiwBQJf/Z","offsetMs":-10000,"capturedAt":"2026-12-08T00:00:02.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgM//gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAHAQEBAAAAAAAAAAAAAAAAAAAFBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AI4Av4p//9k=","offsetMs":-9000,"capturedAt":"2026-12-08T00:00:03.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgNP/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAHAQEBAAAAAAAAAAAAAAAAAAAFCBABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/ALEAn8o//9k=","offsetMs":-8000,"capturedAt":"2026-12-08T00:00:04.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgNf/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEsAAQEAAAAAAAAAAAAAAAAAAAAFAQEAAAAAAAAAAAAAAAAAAAAHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAQAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AkAFQ1v/Z","offsetMs":-7000,"capturedAt":"2026-12-08T00:00:05.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgNv/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGCBABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/ALMArT+//9k=","offsetMs":-6000,"capturedAt":"2026-12-08T00:00:06.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgN//gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k=","offsetMs":-5000,"capturedAt":"2026-12-08T00:00:07.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgOP/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEsAAQEAAAAAAAAAAAAAAAAAAAAGAQEAAAAAAAAAAAAAAAAAAAAGEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAQAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AiwBQJf/Z","offsetMs":-4000,"capturedAt":"2026-12-08T00:00:08.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgOf/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAHAQEBAAAAAAAAAAAAAAAAAAAFBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AI4Av4p//9k=","offsetMs":-3000,"capturedAt":"2026-12-08T00:00:09.000Z"},{"mime":"image/jpeg","data":"/9j//gAxQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMTD/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgUFBcUFxsbGxsbGyAeICEhISAgICAhISEkJCQqKiokJCQhISQkKCgqKi4vLisrKisvLzIyMjw8OTlGRkhWVmf/xABMAAEBAAAAAAAAAAAAAAAAAAAABwEBAQAAAAAAAAAAAAAAAAAABQgQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCxAJ/KP//Z","offsetMs":-2000,"capturedAt":"2026-12-08T00:00:10.000Z"},{"mime":"image/jpeg","data":"/9j//gAxQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMTH/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgUFBcUFxsbGxsbGyAeICEhISAgICAhISEkJCQqKiokJCQhISQkKCgqKi4vLisrKisvLzIyMjw8OTlGRkhWVmf/xABLAAEBAAAAAAAAAAAAAAAAAAAABQEBAAAAAAAAAAAAAAAAAAAABxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AJABUNb/2Q==","offsetMs":-1000,"capturedAt":"2026-12-08T00:00:11.000Z"},{"mime":"image/jpeg","data":"/9j//gAxQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMTL/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgUFBcUFxsbGxsbGyAeICEhISAgICAhISEkJCQqKiokJCQhISQkKCgqKi4vLisrKisvLzIyMjw8OTlGRkhWVmf/xABMAAEBAAAAAAAAAAAAAAAAAAAABgEBAQAAAAAAAAAAAAAAAAAABggQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCzAK0/v//Z","offsetMs":0,"capturedAt":"2026-12-08T00:00:12.000Z"}]}</script>
+    <script type="application/json" id="bugsplat-replay-data">{"version":1,"kind":"frames","title":"Replay for crash 42","sdk":"unity","intervalMs":1000,"width":16,"height":16,"generatedAt":"2026-12-07T12:00:00.000Z","frames":[{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMf/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k=","offsetMs":-11000,"capturedAt":"2026-12-08T00:00:01.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMv/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEsAAQEAAAAAAAAAAAAAAAAAAAAGAQEAAAAAAAAAAAAAAAAAAAAGEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAQAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AiwBQJf/Z","offsetMs":-10000,"capturedAt":"2026-12-08T00:00:02.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgM//gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAHAQEBAAAAAAAAAAAAAAAAAAAFBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AI4Av4p//9k=","offsetMs":-9000,"capturedAt":"2026-12-08T00:00:03.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgNP/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAHAQEBAAAAAAAAAAAAAAAAAAAFCBABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/ALEAn8o//9k=","offsetMs":-8000,"capturedAt":"2026-12-08T00:00:04.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgNf/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEsAAQEAAAAAAAAAAAAAAAAAAAAFAQEAAAAAAAAAAAAAAAAAAAAHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAQAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AkAFQ1v/Z","offsetMs":-7000,"capturedAt":"2026-12-08T00:00:05.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgNv/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGCBABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/ALMArT+//9k=","offsetMs":-6000,"capturedAt":"2026-12-08T00:00:06.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgN//gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k=","offsetMs":-5000,"capturedAt":"2026-12-08T00:00:07.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgOP/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEsAAQEAAAAAAAAAAAAAAAAAAAAGAQEAAAAAAAAAAAAAAAAAAAAGEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAQAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AiwBQJf/Z","offsetMs":-4000,"capturedAt":"2026-12-08T00:00:08.000Z"},{"mime":"image/jpeg","data":"/9j//gAwQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgOf/gABBKRklGAAECAAABAAEAAP/bAEMACBQUFxQXGxsbGxsbIB4gISEhICAgICEhISQkJCoqKiQkJCEhJCQoKCoqLi8uKysqKy8vMjIyPDw5OUZGSFZWZ//EAEwAAQEAAAAAAAAAAAAAAAAAAAAHAQEBAAAAAAAAAAAAAAAAAAAFBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AI4Av4p//9k=","offsetMs":-3000,"capturedAt":"2026-12-08T00:00:09.000Z"},{"mime":"image/jpeg","data":"/9j//gAxQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMTD/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgUFBcUFxsbGxsbGyAeICEhISAgICAhISEkJCQqKiokJCQhISQkKCgqKi4vLisrKisvLzIyMjw8OTlGRkhWVmf/xABMAAEBAAAAAAAAAAAAAAAAAAAABwEBAQAAAAAAAAAAAAAAAAAABQgQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCxAJ/KP//Z","offsetMs":-2000,"capturedAt":"2026-12-08T00:00:10.000Z"},{"mime":"image/jpeg","data":"/9j//gAxQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMTH/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgUFBcUFxsbGxsbGyAeICEhISAgICAhISEkJCQqKiokJCQhISQkKCgqKi4vLisrKisvLzIyMjw8OTlGRkhWVmf/xABLAAEBAAAAAAAAAAAAAAAAAAAABQEBAAAAAAAAAAAAAAAAAAAABxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AJABUNb/2Q==","offsetMs":-1000,"capturedAt":"2026-12-08T00:00:11.000Z"},{"mime":"image/jpeg","data":"/9j//gAxQnVnU3BsYXQgQlNSMSBnb2xkZW4gdmVjdG9yLCBzeW50aGV0aWMgZnJhbWUgMTL/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgUFBcUFxsbGxsbGyAeICEhISAgICAhISEkJCQqKiokJCQhISQkKCgqKi4vLisrKisvLzIyMjw8OTlGRkhWVmf/xABMAAEBAAAAAAAAAAAAAAAAAAAABgEBAQAAAAAAAAAAAAAAAAAABggQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCzAK0/v//Z","offsetMs":0,"capturedAt":"2026-12-08T00:00:12.000Z"}]}</script>
     <script>
       (function () {
         var data = JSON.parse(document.getElementById('bugsplat-replay-data').textContent);
-        var mimes = { 'image/jpeg': true, 'image/png': true };
+        var base64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
         var frames = (data.frames || []).filter(function (frame) {
-          return frame && typeof frame.data === 'string' && mimes[frame.mime || 'image/jpeg'];
+          var mime = frame && (frame.mime || 'image/jpeg');
+          return (mime === 'image/jpeg' || mime === 'image/png') && typeof frame.data === 'string' && frame.data.length > 0 && base64.test(frame.data);
         });
         var el = function (id) {
           return document.getElementById(id);
@@ -204,8 +205,8 @@
         var index = frames.length - 1;
         var timer = null;
 
-        el('title').textContent = data.title || 'Session replay';
-        document.title = data.title || 'BugSplat session replay';
+        el('title').textContent = data.title || 'Replay';
+        document.title = data.title || 'BugSplat replay';
         el('meta').textContent = [
           frames.length + (frames.length === 1 ? ' frame' : ' frames'),
           data.sdk,
@@ -217,7 +218,7 @@
           el('viewport').style.aspectRatio = data.width + ' / ' + data.height;
         }
         if (!frames.length) {
-          el('body').innerHTML = '';
+          el('body').textContent = '';
           var empty = document.createElement('div');
           empty.className = 'empty';
           empty.textContent = 'This recording has no frames.';
@@ -235,7 +236,7 @@
         var render = function () {
           var frame = frames[index];
           var position = index + 1 + ' / ' + frames.length;
-          el('frame').src = 'data:' + (frame.mime || 'image/jpeg') + ';base64,' + frame.data;
+          el('frame').src = (frame.mime === 'image/png' ? 'data:image/png;base64,' : 'data:image/jpeg;base64,') + frame.data;
           el('frame').alt = 'Frame ' + position;
           el('offset').textContent = formatOffset(frame.offsetMs) || position;
           el('time').textContent = (frame.capturedAt ? new Date(frame.capturedAt).toLocaleString() + ' · ' : '') + position;

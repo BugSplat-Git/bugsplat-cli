@@ -1,7 +1,7 @@
 {
   "version": 1,
   "kind": "frames",
-  "title": "Session replay for crash 42",
+  "title": "Replay for crash 42",
   "sdk": "unity",
   "intervalMs": 1000,
   "width": 16,

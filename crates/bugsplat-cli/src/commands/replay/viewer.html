@@ -4,14 +4,14 @@
   Data contract: replace the placeholder inside the bugsplat-replay-data script element with the replay JSON, with
   every "<" written as \u003c. See the README next to the golden test vectors for the JSON shape.
   The page makes no network requests; its Content-Security-Policy only allows the inline script below (pinned by hash)
-  and data: images. If you change the script, update the hash.
+  and blob: images. If you change the script, update the hash.
 -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-+GDFIKqKx3nRdLSrEHB6cXMitmCPFrVHp/ZVAf03Jjs='; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'sha256-FHyGJ6Xhsxza1me4fNn6jY3Ps0ZpiYpDVT2Agx+62/8='; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
@@ -194,10 +194,36 @@
       (function () {
         var data = JSON.parse(document.getElementById('bugsplat-replay-data').textContent);
         var base64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-        var frames = (data.frames || []).filter(function (frame) {
-          var mime = frame && (frame.mime || 'image/jpeg');
-          return (mime === 'image/jpeg' || mime === 'image/png') && typeof frame.data === 'string' && frame.data.length > 0 && base64.test(frame.data);
-        });
+        var png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+        var imageType = function (text) {
+          var head = atob(text.slice(0, 12));
+          var starts = function (signature) {
+            return (
+              head.length >= signature.length &&
+              signature.every(function (byte, i) {
+                return head.charCodeAt(i) === byte;
+              })
+            );
+          };
+          if (starts([0xff, 0xd8, 0xff])) return 'image/jpeg';
+          if (starts(png)) return 'image/png';
+          return null;
+        };
+        var frames = (data.frames || [])
+          .map(function (frame) {
+            if (!frame || typeof frame.data !== 'string' || !base64.test(frame.data)) return null;
+            var type = imageType(frame.data);
+            return type ? { type: type, data: frame.data, offsetMs: frame.offsetMs, capturedAt: frame.capturedAt } : null;
+          })
+          .filter(Boolean);
+        var decode = function (text) {
+          var raw = atob(text);
+          var bytes = new Uint8Array(raw.length);
+          for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+          return bytes;
+        };
+        var shown = -1;
+        var objectUrl = null;
         var el = function (id) {
           return document.getElementById(id);
         };
@@ -236,7 +262,12 @@
         var render = function () {
           var frame = frames[index];
           var position = index + 1 + ' / ' + frames.length;
-          el('frame').src = (frame.mime === 'image/png' ? 'data:image/png;base64,' : 'data:image/jpeg;base64,') + frame.data;
+          if (shown !== index) {
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            objectUrl = URL.createObjectURL(new Blob([decode(frame.data)], { type: frame.type }));
+            el('frame').src = objectUrl;
+            shown = index;
+          }
           el('frame').alt = 'Frame ' + position;
           el('offset').textContent = formatOffset(frame.offsetMs) || position;
           el('time').textContent = (frame.capturedAt ? new Date(frame.capturedAt).toLocaleString() + ' · ' : '') + position;

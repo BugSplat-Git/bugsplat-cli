@@ -1,9 +1,10 @@
-//! `reports`: `list-reports`, `get-report` and `reprocess-report`.
+//! `reports`: `list-reports`, `get-report` and `reprocess-report`, and `replay`.
 //! https://github.com/BugSplat-Git/bugsplat-cli/issues/4
 
 use bugsplat_core::Error;
 use clap::{Args, Subcommand};
 
+use super::replay;
 use super::tool::{self, FILTER_HELP, ToolArguments};
 use crate::context::Context;
 use crate::output::confirm;
@@ -17,6 +18,9 @@ pub enum ReportsCommand {
     Get(GetArgs),
     /// Ask BugSplat to process a crash report again, for example after uploading its symbols
     Reprocess(ReprocessArgs),
+    /// Save a crash's replay, the last seconds on screen before the crash, as a page
+    /// that plays offline or as its JPEG frames
+    Replay(replay::Args),
 }
 
 #[derive(Debug, Args)]
@@ -132,5 +136,6 @@ pub async fn run(command: ReportsCommand, ctx: &Context) -> anyhow::Result<()> {
                 .flag("force", args.force);
             tool::call(ctx, "reprocess-report", arguments).await
         }
+        ReportsCommand::Replay(args) => replay::run(args, ctx).await,
     }
 }

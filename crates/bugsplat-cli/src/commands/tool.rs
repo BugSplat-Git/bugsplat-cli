@@ -363,6 +363,30 @@ pub(crate) async fn call(
     call_with(ctx, client, tool, arguments).await
 }
 
+/// Calls `tool` with `format: "json"` and returns the document, for commands that use a
+/// tool's result rather than print it.
+pub(crate) async fn call_for_json(
+    ctx: &Context,
+    tool: &str,
+    arguments: ToolArguments,
+) -> anyhow::Result<Value> {
+    let mut client = connect(ctx).await?;
+    let arguments = Value::Object(arguments.set("format", "json").into_map());
+    if ctx.config.verbose {
+        eprintln!(
+            "Calling {tool} at {} with {arguments}",
+            ctx.config.mcp_url()
+        );
+    }
+    let result = client.call_tool(tool, arguments).await;
+    client.close().await;
+    let result = result?;
+    if result.is_error {
+        return Err(Error::api(None, result.text).into());
+    }
+    Ok(json_output(result, true))
+}
+
 /// BugSplat's tools describe `format` without an enum, so a bad value is the tool's own
 /// error; an enum that leaves out `json` still rules it out.
 fn takes_json_format(schema: &Value) -> bool {

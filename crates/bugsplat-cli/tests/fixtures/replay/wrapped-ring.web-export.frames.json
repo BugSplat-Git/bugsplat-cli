@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "kind": "frames",
+  "title": "Replay for crash 42",
+  "sdk": "unity",
+  "intervalMs": 1000,
+  "width": 16,
+  "height": 16,
+  "generatedAt": "2026-12-07T12:00:00.000Z",
+  "frames": [
+    {
+      "file": "frame-001-2026-12-08T00-00-08.000Z.jpg",
+      "offsetMs": -19000,
+      "capturedAt": "2026-12-08T00:00:08.000Z"
+    },
+    {
+      "file": "frame-002-2026-12-08T00-00-09.000Z.jpg",
+      "offsetMs": -18000,
+      "capturedAt": "2026-12-08T00:00:09.000Z"
+    },
+    {
+      "file": "frame-003-2026-12-08T00-00-10.000Z.jpg",
+      "offsetMs": -17000,
+      "capturedAt": "2026-12-08T00:00:10.000Z"
+    },
+    {
+      "file": "frame-004-2026-12-08T00-00-11.000Z.jpg",
+      "offsetMs": -16000,
+      "capturedAt": "2026-12-08T00:00:11.000Z"
+    },
+    {
+      "file": "frame-005-2026-12-08T00-00-12.000Z.jpg",
+      "offsetMs": -15000,
+      "capturedAt": "2026-12-08T00:00:12.000Z"
+    },
+    {
+      "file": "frame-006-2026-12-08T00-00-13.000Z.jpg",
+      "offsetMs": -14000,
+      "capturedAt": "2026-12-08T00:00:13.000Z"
+    },
+    {
+      "file": "frame-007-2026-12-08T00-00-14.000Z.jpg",
+      "offsetMs": -13000,
+      "capturedAt": "2026-12-08T00:00:14.000Z"
+    },
+    {
+      "file": "frame-008-2026-12-08T00-00-15.000Z.jpg",
+      "offsetMs": -12000,
+      "capturedAt": "2026-12-08T00:00:15.000Z"
+    },
+    {
+      "file": "frame-009-2026-12-08T00-00-16.000Z.jpg",
+      "offsetMs": -11000,
+      "capturedAt": "2026-12-08T00:00:16.000Z"
+    },
+    {
+      "file": "frame-010-2026-12-08T00-00-17.000Z.jpg",
+      "offsetMs": -10000,
+      "capturedAt": "2026-12-08T00:00:17.000Z"
+    },
+    {
+      "file": "frame-011-2026-12-08T00-00-18.000Z.jpg",
+      "offsetMs": -9000,
+      "capturedAt": "2026-12-08T00:00:18.000Z"
+    },
+    {
+      "file": "frame-012-2026-12-08T00-00-19.000Z.jpg",
+      "offsetMs": -8000,
+      "capturedAt": "2026-12-08T00:00:19.000Z"
+    },
+    {
+      "file": "frame-013-2026-12-08T00-00-20.000Z.jpg",
+      "offsetMs": -7000,
+      "capturedAt": "2026-12-08T00:00:20.000Z"
+    },
+    {
+      "file": "frame-014-2026-12-08T00-00-21.000Z.jpg",
+      "offsetMs": -6000,
+      "capturedAt": "2026-12-08T00:00:21.000Z"
+    },
+    {
+      "file": "frame-015-2026-12-08T00-00-22.000Z.jpg",
+      "offsetMs": -5000,
+      "capturedAt": "2026-12-08T00:00:22.000Z"
+    },
+    {
+      "file": "frame-016-2026-12-08T00-00-23.000Z.jpg",
+      "offsetMs": -4000,
+      "capturedAt": "2026-12-08T00:00:23.000Z"
+    },
+    {
+      "file": "frame-017-2026-12-08T00-00-24.000Z.jpg",
+      "offsetMs": -3000,
+      "capturedAt": "2026-12-08T00:00:24.000Z"
+    },
+    {
+      "file": "frame-018-2026-12-08T00-00-25.000Z.jpg",
+      "offsetMs": -2000,
+      "capturedAt": "2026-12-08T00:00:25.000Z"
+    },
+    {
+      "file": "frame-019-2026-12-08T00-00-26.000Z.jpg",
+      "offsetMs": -1000,
+      "capturedAt": "2026-12-08T00:00:26.000Z"
+    },
+    {
+      "file": "frame-020-2026-12-08T00-00-27.000Z.jpg",
+      "offsetMs": 0,
+      "capturedAt": "2026-12-08T00:00:27.000Z"
+    }
+  ]
+}

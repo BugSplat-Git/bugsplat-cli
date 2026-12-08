@@ -3,6 +3,7 @@ pub mod completions;
 pub mod databases;
 pub mod defects;
 pub mod groups;
+pub mod replay;
 pub mod reports;
 pub mod symbols;
 pub mod tool;

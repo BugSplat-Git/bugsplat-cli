@@ -32,6 +32,15 @@ jobs:
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install --no-self-update
       - run: cargo fmt --all --check
+      # A tagged release stops at its first job when v-release.yml differs from what dist
+      # generates from dist-workspace.toml, so catch that in the pull request instead.
+      - name: Check v-release.yml is what dist generates
+        # An explicit bash runs with pipefail, so a failed download fails the step.
+        shell: bash
+        run: |
+          version=$(sed -n 's/^cargo-dist-version = "\(.*\)"$/\1/p' dist-workspace.toml)
+          curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/axodotdev/cargo-dist/releases/download/v${version}/cargo-dist-installer.sh" | sh
+          dist generate --check
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast

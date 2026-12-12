@@ -138,6 +138,8 @@ bugsplat reports upload UEMinidump.dmp --type unreal -a MyGame -v 1.0 \
     --attach CrashContext.runtime-xml --attach MyGame.log
 ```
 
+When a report includes `CrashContext.runtime-xml`, BugSplat takes the report's attributes from that file, and `--attribute` values are not kept.
+
 With `--stack-trace <file>` and `--type javascript`, the command posts an error from the text of a JavaScript stack trace, with no crash file.
 
 ```bash

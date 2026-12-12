@@ -940,6 +940,7 @@ async fn help_says_what_each_command_is_for() {
         "An error, from the text of its stack trace",
         "--stack-trace <FILE|->",
         "Without --type",
+        "--attribute values are not kept",
         "No sign-in is needed",
         "Examples:",
     ] {

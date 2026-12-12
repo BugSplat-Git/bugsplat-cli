@@ -79,6 +79,9 @@ pub struct Args {
     /// made anywhere else. Pass --type crashpad for a Windows minidump whose symbols were
     /// uploaded as Breakpad .sym files. The CLI checks that the file is what its type
     /// takes before it sends anything.
+    ///
+    /// When a report includes Unreal Engine's CrashContext.runtime-xml, BugSplat takes the
+    /// report's attributes from that file, and --attribute values are not kept.
     #[arg(long = "type", value_name = "TYPE", value_enum)]
     pub kind: Option<ReportType>,
     #[command(flatten)]

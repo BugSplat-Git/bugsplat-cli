@@ -175,6 +175,19 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
+/// Where a `<!DOCTYPE ...>` ends: at its first `>`, or when it has an internal subset in
+/// `[...]`, at the `>` after that.
+fn doctype_end(text: &str) -> Option<usize> {
+    let end = text.find('>')?;
+    match text[..end].find('[') {
+        Some(open) => {
+            let close = open + text[open..].find(']')?;
+            Some(close + text[close..].find('>')? + 1)
+        }
+        None => Some(end + 1),
+    }
+}
+
 fn root_element(text: &str) -> Option<String> {
     let mut rest = text.trim_start();
     loop {
@@ -183,7 +196,7 @@ fn root_element(text: &str) -> Option<String> {
         } else if rest.starts_with("<!--") {
             rest.find("-->").map(|end| end + 3)
         } else if rest.starts_with("<!") {
-            rest.find('>').map(|end| end + 1)
+            doctype_end(rest)
         } else {
             break;
         };
@@ -241,6 +254,11 @@ mod tests {
                 "<?xml version=\"1.0\"?><!-- made by hand --><!DOCTYPE report><report id=\"1\">",
                 Some("report"),
             ),
+            (
+                "<!DOCTYPE report [\n  <!ELEMENT report ANY>\n]>\n<report>",
+                Some("report"),
+            ),
+            ("<!DOCTYPE report [ <!ELEMENT report ANY>", None),
             ("<report/>", Some("report")),
             ("Error: boom", None),
             ("<?xml version=\"1.0\"", None),

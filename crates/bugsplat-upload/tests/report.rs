@@ -351,6 +351,46 @@ async fn a_rejected_report_is_an_error_with_the_servers_reason() {
 }
 
 #[tokio::test]
+async fn a_rate_limited_report_says_how_long_to_wait_and_is_not_sent_again() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/post/feedback/"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "42")
+                .set_body_json(json!({
+                    "message": "Crash rejected: IP flood rule fred-my-app-1.0.0-203.0.113.9"
+                })),
+        )
+        .mount(&server)
+        .await;
+    let client = client(&server);
+    let report = report(Content::Feedback {
+        group: "Friction".to_string(),
+    });
+
+    let error = client.send(&client.request(&report)).await.unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::Api {
+                status: Some(429),
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let message = error.to_string();
+    assert!(message.contains("IP flood rule"), "{message}");
+    assert!(
+        message.ends_with("wait 42 seconds, then try again."),
+        "{message}"
+    );
+    assert_eq!(requests(&server).await.len(), 1);
+}
+
+#[tokio::test]
 async fn a_200_that_says_it_failed_is_an_error_with_the_servers_reason() {
     let server = MockServer::start().await;
     accepts(

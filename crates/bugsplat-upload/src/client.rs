@@ -328,7 +328,7 @@ fn is_permanent_message(message: &str) -> bool {
     .any(|permanent| message.contains(permanent))
 }
 
-fn retry_after(response: &Response) -> Option<Duration> {
+pub(crate) fn retry_after(response: &Response) -> Option<Duration> {
     response
         .headers()
         .get(RETRY_AFTER)?

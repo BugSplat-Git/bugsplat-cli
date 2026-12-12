@@ -5,6 +5,7 @@
 //! reads a session or sends a token.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use bugsplat_core::{Config, DEFAULT_API_URL, Error, Result};
 use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, HOST};
@@ -14,7 +15,7 @@ use serde_json::{Map, Value};
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
-use crate::client::transfer_timeout;
+use crate::client::{retry_after, transfer_timeout};
 use crate::compress;
 
 const WEB_APP_URL: &str = "https://app.bugsplat.com";
@@ -392,9 +393,10 @@ async fn report_id(response: reqwest::Result<Response>, id_field: &str) -> Resul
 async fn json(response: reqwest::Result<Response>) -> Result<Value> {
     let response = response?;
     let status = response.status().as_u16();
+    let wait = retry_after(&response);
     let body = response.text().await?;
     if status != 200 {
-        return Err(Error::api(status, rejection(status, &body)));
+        return Err(Error::api(status, rejection(status, &body, wait)));
     }
     let json: Value =
         serde_json::from_str(&body).map_err(|_| Error::api(status, not_json(status, &body)))?;
@@ -451,21 +453,38 @@ fn plain_text(body: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn rejection(status: u16, body: &str) -> String {
-    const WAIT: &str = "BugSplat limits how fast reports arrive for one application version and from one address; wait, then try again.";
+/// `wait` is the server's Retry-After.
+fn rejection(status: u16, body: &str, wait: Option<Duration>) -> String {
+    const LIMITS: &str =
+        "BugSplat limits how fast reports arrive for one application version and from one address";
     match (status, server_message(body)) {
         (429, Some(message)) => {
             let message = message.trim_end_matches('.');
-            format!("{FAILED}: too many requests (status 429): {message}. {WAIT}")
+            let wait = wait_for(wait);
+            format!(
+                "{FAILED}: too many requests (status 429): {message}. {LIMITS}; {wait}, then try again."
+            )
         }
-        (429, None) => format!("{FAILED}: too many requests (status 429). {WAIT}"),
+        (429, None) => {
+            let wait = wait_for(wait);
+            format!("{FAILED}: too many requests (status 429). {LIMITS}; {wait}, then try again.")
+        }
         (_, Some(message)) => format!("{FAILED}: {message} (status {status})"),
-        // The feedback and stack trace endpoints answer 400 with no body for every report
-        // they turn down, one that arrives too fast included.
+        // A 400 with no body gives nothing to go on, and a server may answer one for a
+        // report that arrives too fast.
         (400, None) => format!(
             "{FAILED} (status 400), and gave no reason. Check the database name, and that this application version is not retired or over the database's limits. If you are posting many reports, they may be arriving too fast: wait a minute, then try again."
         ),
         (_, None) => format!("{FAILED}: status {status}"),
+    }
+}
+
+fn wait_for(wait: Option<Duration>) -> String {
+    match wait.map(|wait| wait.as_secs()) {
+        None => "wait".into(),
+        Some(1) => "wait 1 second".into(),
+        Some(seconds) if seconds < 120 => format!("wait {seconds} seconds"),
+        Some(seconds) => format!("wait {} minutes", seconds.div_ceil(60)),
     }
 }
 
@@ -678,31 +697,50 @@ mod tests {
         assert_eq!(
             rejection(
                 400,
-                r#"{"message":"Crash rejected: retired appname/version fred-a-1"}"#
+                r#"{"message":"Crash rejected: retired appname/version fred-a-1"}"#,
+                None
             ),
             "BugSplat did not take the report: Crash rejected: retired appname/version fred-a-1 (status 400)"
         );
         assert_eq!(
-            rejection(400, "Missing title POST param"),
+            rejection(400, "Missing title POST param", None),
             "BugSplat did not take the report: Missing title POST param (status 400)"
         );
-        assert!(rejection(400, "").contains("Check the database name"));
-        assert!(rejection(400, "").contains("arriving too fast"));
+        assert!(rejection(400, "", None).contains("Check the database name"));
+        assert!(rejection(400, "", None).contains("arriving too fast"));
         assert_eq!(
             rejection(
                 429,
-                r#"{"message":"Crash rejected: IP flood rule fred-a-1-203.0.113.9"}"#
+                r#"{"message":"Crash rejected: IP flood rule fred-a-1-203.0.113.9"}"#,
+                None
             ),
             "BugSplat did not take the report: too many requests (status 429): Crash rejected: IP flood rule fred-a-1-203.0.113.9. BugSplat limits how fast reports arrive for one application version and from one address; wait, then try again."
         );
-        assert!(rejection(429, "").contains("too many requests (status 429). BugSplat limits"));
+        assert!(
+            rejection(429, "", None).contains("too many requests (status 429). BugSplat limits")
+        );
         assert_eq!(
-            rejection(502, "<html>Bad Gateway</html>"),
+            rejection(502, "<html>Bad Gateway</html>", None),
             "BugSplat did not take the report: status 502"
         );
         assert_eq!(
-            rejection(400, "line one\r\n\x1b[31mline two"),
+            rejection(400, "line one\r\n\x1b[31mline two", None),
             "BugSplat did not take the report: line one [31mline two (status 400)"
+        );
+    }
+
+    #[test]
+    fn a_rate_limit_says_how_long_the_server_asked_for() {
+        let wait = |seconds| rejection(429, "", Some(Duration::from_secs(seconds)));
+
+        assert!(wait(1).ends_with("; wait 1 second, then try again."));
+        assert!(wait(55).ends_with("; wait 55 seconds, then try again."));
+        assert!(wait(119).ends_with("; wait 119 seconds, then try again."));
+        assert!(wait(120).ends_with("; wait 2 minutes, then try again."));
+        assert!(wait(1741).ends_with("; wait 30 minutes, then try again."));
+        assert!(
+            rejection(400, "", Some(Duration::from_secs(55))).contains("wait a minute"),
+            "only a 429 is a rate limit"
         );
     }
 

@@ -96,7 +96,7 @@ impl CrashFileType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
     Feedback {
-        title: String,
+        group: String,
     },
     /// The text of a JavaScript `Error`'s `stack`.
     JavaScriptStackTrace {
@@ -209,8 +209,9 @@ impl ReportClient {
             ("appVersion", report.version.clone()),
         ];
         let (path, storage) = match &report.content {
-            Content::Feedback { title } => {
-                fields.push(("title", title.clone()));
+            Content::Feedback { group } => {
+                // The feedback endpoint takes the group under the name "title".
+                fields.push(("title", group.clone()));
                 ("post/feedback/", None)
             }
             Content::JavaScriptStackTrace { .. } => ("post/js/", None),
@@ -488,7 +489,7 @@ mod tests {
             attributes: Vec::new(),
             attachments: Vec::new(),
             content: Content::Feedback {
-                title: "Slow start".to_string(),
+                group: "Friction".to_string(),
             },
         }
     }
@@ -552,7 +553,7 @@ mod tests {
                 ("database", "fred".to_string()),
                 ("appName", "my-agent".to_string()),
                 ("appVersion", "1.4.0".to_string()),
-                ("title", "Slow start".to_string()),
+                ("title", "Friction".to_string()),
             ]
         );
         assert!(request.files.is_empty());

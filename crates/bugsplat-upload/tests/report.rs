@@ -80,7 +80,7 @@ async fn feedback_is_one_form_with_its_attachments() {
     .await;
     let dir = tempfile::tempdir().unwrap();
     let mut report = report(Content::Feedback {
-        title: "Slow start".to_string(),
+        group: "Friction".to_string(),
     });
     report.attachments = vec![
         file(dir.path(), "build.log", b"started\nfailed\n"),
@@ -99,7 +99,7 @@ async fn feedback_is_one_form_with_its_attachments() {
         field("database", "Fred"),
         field("appName", "my-agent"),
         field("appVersion", "1.4.0"),
-        field("title", "Slow start"),
+        field("title", "Friction"),
         field("description", "It takes a minute"),
         field("user", "build-bot"),
         field("attributes", r#"{"runner":"linux-arm64"}"#),
@@ -337,7 +337,7 @@ async fn a_rejected_report_is_an_error_with_the_servers_reason() {
             .await;
         let client = client(&server);
         let report = report(Content::Feedback {
-            title: "Slow start".to_string(),
+            group: "Friction".to_string(),
         });
 
         let error = client.send(&client.request(&report)).await.unwrap_err();
@@ -356,7 +356,7 @@ async fn a_success_without_a_report_id_is_an_error() {
     accepts(&server, "/post/feedback/", json!({ "status": "success" })).await;
     let client = client(&server);
     let report = report(Content::Feedback {
-        title: "Slow start".to_string(),
+        group: "Friction".to_string(),
     });
 
     let error = client.send(&client.request(&report)).await.unwrap_err();
@@ -377,7 +377,7 @@ async fn an_answer_that_is_not_json_is_an_error_with_its_status_and_what_it_says
         .await;
     let client = client(&server);
     let report = report(Content::Feedback {
-        title: "Slow start".to_string(),
+        group: "Friction".to_string(),
     });
 
     let error = client.send(&client.request(&report)).await.unwrap_err();

@@ -106,10 +106,11 @@ This GitHub Actions step uploads the Windows symbols of a build. It assumes an e
 
 Two commands post a report to a database from a script, a CI job or a coding agent. Neither needs a sign-in, and both take the database from `--database` or `BUGSPLAT_DATABASE`. A report holds only what the flags pass: the CLI adds no user, email, host name or environment variable.
 
-`bugsplat feedback create` posts a User Feedback report: a title, with an optional description, user, email, attributes and attached files.
+`bugsplat feedback create` posts a User Feedback report: a group, with an optional description, user, email, attributes and attached files. The group is the category the feedback is filed under, for example Bug, Friction, Configuration or Idea, and feedback in the same group forms one crash group. The specifics of a report go in `--description`.
 
 ```bash
-bugsplat feedback create -a my-agent -v 1.4.0 --title "Cache key changes on every run" --attach build.log
+bugsplat feedback create -a my-agent -v 1.4.0 --group Friction \
+    --description "The cache key includes the build timestamp, so no run reuses the cache."
 ```
 
 `bugsplat reports upload` posts a crash file for an application and version. A minidump needs no `--type`: the CLI reads the operating system recorded in it and files the report as `windows` or `crashpad`. Any other crash file needs `--type`, and the CLI checks that the file is what its type takes before it sends anything.

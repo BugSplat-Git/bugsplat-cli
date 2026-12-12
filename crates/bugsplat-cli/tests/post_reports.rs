@@ -181,10 +181,10 @@ async fn feedback_create_posts_what_the_flags_pass_and_prints_the_id_and_link() 
         "my-agent",
         "-v",
         "1.4.0",
-        "--title",
-        "Cache key changes on every run",
+        "--group",
+        "Friction",
         "--description",
-        "The key includes the build timestamp.",
+        "The cache key includes the build timestamp.",
         "--user",
         "build-bot",
         "--email",
@@ -221,8 +221,8 @@ async fn feedback_create_posts_what_the_flags_pass_and_prints_the_id_and_link() 
         field("database", "fred"),
         field("appName", "my-agent"),
         field("appVersion", "1.4.0"),
-        field("title", "Cache key changes on every run"),
-        field("description", "The key includes the build timestamp."),
+        field("title", "Friction"),
+        field("description", "The cache key includes the build timestamp."),
         field("user", "build-bot"),
         field("email", "bot@example.com"),
         field("appKey", "en-US"),
@@ -241,7 +241,7 @@ async fn a_report_without_optional_flags_holds_no_user_or_email() {
     command
         .env("BUGSPLAT_DATABASE", "fred")
         .args(["feedback", "create", "-a", "my-agent", "-v", "1.4.0"])
-        .args(["--title", "Slow start"]);
+        .args(["--group", "Friction"]);
 
     run(command).await.success();
 
@@ -262,7 +262,7 @@ async fn json_output_has_the_id_the_link_and_the_request() {
     let dir = project();
     let mut command = bugsplat(&server, dir.path());
     command.args(["--json", "feedback", "create", "-b", "fred"]);
-    command.args(["-a", "my-agent", "-v", "1.4.0", "--title", "Slow start"]);
+    command.args(["-a", "my-agent", "-v", "1.4.0", "--group", "Friction"]);
     command.args(["--attribute", "runner=linux-arm64", "--attach", "build.log"]);
 
     let assert = run(command).await.success();
@@ -284,7 +284,7 @@ async fn json_output_has_the_id_the_link_and_the_request() {
                     "database": "fred",
                     "appName": "my-agent",
                     "appVersion": "1.4.0",
-                    "title": "Slow start",
+                    "title": "Friction",
                     "attributes": "{\"runner\":\"linux-arm64\"}"
                 },
                 "files": [{ "name": "build.log", "path": "build.log", "size": 15 }],
@@ -391,8 +391,8 @@ async fn a_feedback_dry_run_sends_nothing() {
     command.args([
         "-v",
         "1.4.0",
-        "--title",
-        "Slow start",
+        "--group",
+        "Friction",
         "--attach",
         "build.log",
     ]);
@@ -408,7 +408,7 @@ async fn a_feedback_dry_run_sends_nothing() {
              \x20 database: fred\n\
              \x20 appName: my-agent\n\
              \x20 appVersion: 1.4.0\n\
-             \x20 title: Slow start\n\
+             \x20 title: Friction\n\
              Files (sent with the form):\n\
              \x20 build.log (15 bytes)\n",
             server.uri()
@@ -661,7 +661,7 @@ async fn mistakes_are_reported_before_anything_is_sent() {
     let feedback = [
         "feedback", "create", "-b", "fred", "-a", "my-agent", "-v", "1",
     ];
-    let cases: [(&[&str], &[&str], i32, &str); 28] = [
+    let cases: [(&[&str], &[&str], i32, &str); 29] = [
         (&upload, &[], 2, "<FILE>"),
         (
             &upload,
@@ -820,18 +820,24 @@ async fn mistakes_are_reported_before_anything_is_sent() {
             2,
             "--attribute takes NAME=VALUE",
         ),
-        (&feedback, &[], 2, "--title"),
-        (&feedback, &["--title", " "], 2, "--title can't be empty"),
+        (&feedback, &[], 2, "--group"),
+        (&feedback, &["--group", " "], 2, "--group can't be empty"),
         (
             &feedback,
-            &["--title", "x", "--attach", "feedback.json"],
+            &["--title", "x"],
+            2,
+            "unexpected argument '--title'",
+        ),
+        (
+            &feedback,
+            &["--group", "x", "--attach", "feedback.json"],
             2,
             "Can't attach feedback.json",
         ),
         (
             &feedback,
             &[
-                "--title",
+                "--group",
                 "x",
                 "--attach",
                 "build.log",
@@ -854,7 +860,7 @@ async fn mistakes_are_reported_before_anything_is_sent() {
     }
 
     let mut command = bugsplat(&server, dir.path());
-    command.args(["feedback", "create", "-a", "x", "-v", "1", "--title", "x"]);
+    command.args(["feedback", "create", "-a", "x", "-v", "1", "--group", "x"]);
     let assert = run(command).await.code(2);
     assert!(stderr(&assert).contains("No database"));
 
@@ -869,7 +875,7 @@ async fn mistakes_are_reported_before_anything_is_sent() {
         "-v",
         "1",
     ]);
-    command.args(["--title", "x"]);
+    command.args(["--group", "x"]);
     let assert = run(command).await.code(2);
     assert!(stderr(&assert).contains("Invalid database"));
 
@@ -887,7 +893,7 @@ async fn a_report_the_server_turns_down_fails_with_its_reason() {
     let dir = project();
     let mut command = bugsplat(&server, dir.path());
     command.args(["--json", "feedback", "create", "-b", "nosuchdatabase"]);
-    command.args(["-a", "x", "-v", "1", "--title", "x"]);
+    command.args(["-a", "x", "-v", "1", "--group", "x"]);
 
     let assert = run(command).await.code(1);
 
@@ -922,7 +928,9 @@ async fn help_says_what_each_command_is_for() {
         "No sign-in is needed",
         "adds no\nuser name, email, host name or environment variable",
         "Examples:",
-        "--title <TEXT>",
+        "--group <TEXT>",
+        "for example Bug, Friction, Configuration or Idea",
+        "Feedback in the same group forms one crash group",
         "--attribute <NAME=VALUE>",
         "--attach <FILE>",
         "--dry-run",
@@ -932,6 +940,7 @@ async fn help_says_what_each_command_is_for() {
             "missing {expected:?} in {feedback}"
         );
     }
+    assert!(!feedback.to_lowercase().contains("title"), "{feedback}");
 
     let upload = help(&["reports", "upload", "--help"]).await;
     for expected in [

@@ -7,25 +7,27 @@ use super::post::{self, NOTHING_ADDED, ReportArgs};
 use crate::context::Context;
 
 const CREATE_ABOUT: &str = "\
-Post a User Feedback report: a title, with an optional description, user, email,
+Post a User Feedback report: a group, with an optional description, user, email,
 attributes and attached files.
 
 Use it for a problem that is not a crash: an error an agent or a script ran into, a
 point of friction in a tool, a comment from a user. The report is filed in the database
-next to its crash reports, under the application and version you name. Feedback with
-the same title forms one group, so the database's defect tracker and alerts work for
-it as they do for crashes.
+next to its crash reports, under the application and version you name.
+
+The group is the category the feedback is filed under, for example Bug, Friction,
+Configuration or Idea. Feedback in the same group forms one crash group, so the
+database's defect tracker and alerts work for it as they do for crashes. The specifics
+of a report go in --description.
 
 To post a crash file or a stack trace, use `bugsplat reports upload`.";
 
 const CREATE_EXAMPLES: &str = "\
 Examples:
-  bugsplat feedback create -b fred -a my-agent -v 1.4.0 \\
-      --title \"Cache key changes on every run\"
+  bugsplat feedback create -b fred -a my-agent -v 1.4.0 --group Friction \\
+      --description \"The cache key includes the build timestamp, so no run reuses the cache.\"
 
-  bugsplat feedback create -b fred -a my-agent -v 1.4.0 \\
-      --title \"Login fails behind a proxy\" \\
-      --description \"The proxy answers 407 and the tool exits 1.\" \\
+  bugsplat feedback create -b fred -a my-agent -v 1.4.0 --group Bug \\
+      --description \"Login fails behind a proxy: it answers 407 and the tool exits 1.\" \\
       --user build-bot --attribute runner=linux-arm64 --attach debug.log
 
   bugsplat feedback create ... --dry-run    print what would be sent, and send nothing
@@ -37,7 +39,7 @@ shows the report.
 
 #[derive(Debug, Subcommand)]
 pub enum FeedbackCommand {
-    /// Post a User Feedback report: a title, with an optional description, user, attributes and files
+    /// Post a User Feedback report: a group, with an optional description, user, attributes and files
     #[command(
         long_about = CREATE_ABOUT,
         after_long_help = format!("{CREATE_EXAMPLES}\n{NOTHING_ADDED}")
@@ -47,9 +49,10 @@ pub enum FeedbackCommand {
 
 #[derive(Debug, Args)]
 pub struct CreateArgs {
-    /// Title of the feedback, one line. Feedback with the same title is grouped together
+    /// Category to file the feedback under, for example Bug, Friction, Configuration or
+    /// Idea. Feedback in the same group forms one crash group
     #[arg(long, value_name = "TEXT")]
-    pub title: String,
+    pub group: String,
     #[command(flatten)]
     pub report: ReportArgs,
 }
@@ -60,7 +63,7 @@ pub async fn run(command: FeedbackCommand, ctx: &Context) -> anyhow::Result<()> 
             let client = post::client(ctx)?;
             let dry_run = args.report.dry_run;
             let content = Content::Feedback {
-                title: post::required("--title", args.title)?,
+                group: post::required("--group", args.group)?,
             };
             let report = args.report.into_report(content, is_feedback_file)?;
             post::run(ctx, &client, &report, dry_run).await

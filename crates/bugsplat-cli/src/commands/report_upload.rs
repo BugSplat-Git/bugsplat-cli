@@ -148,7 +148,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
             let (kind, file) = crash_file(path, args.kind, ctx.config.quiet)?;
             let content = Content::CrashFile { kind, file };
             args.report
-                .into_report(content, |name| crash_file::is_crash_file_name(kind, name))?
+                .into_report(content, |name| crash_file::is_reserved_name(kind, name))?
         }
         _ => {
             return Err(

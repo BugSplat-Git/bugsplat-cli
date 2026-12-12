@@ -652,6 +652,7 @@ async fn mistakes_are_reported_before_anything_is_sent() {
     fs::write(dir.path().join("bsCrashReport.xml"), XML_REPORT).unwrap();
     fs::write(dir.path().join("CrashContext.runtime-xml"), CRASH_CONTEXT).unwrap();
     fs::write(dir.path().join("other.crashlog"), CRASH_REPORT).unwrap();
+    fs::write(dir.path().join("other.netdmp"), minidump(WINDOWS)).unwrap();
     fs::create_dir(dir.path().join("logs")).unwrap();
     fs::write(dir.path().join("logs/build.log"), b"another").unwrap();
     let upload = [
@@ -660,7 +661,7 @@ async fn mistakes_are_reported_before_anything_is_sent() {
     let feedback = [
         "feedback", "create", "-b", "fred", "-a", "my-agent", "-v", "1",
     ];
-    let cases: [(&[&str], &[&str], i32, &str); 27] = [
+    let cases: [(&[&str], &[&str], i32, &str); 28] = [
         (&upload, &[], 2, "<FILE>"),
         (
             &upload,
@@ -781,6 +782,18 @@ async fn mistakes_are_reported_before_anything_is_sent() {
             &["windows.dmp", "--type", "unity", "--attach", "other.dmp"],
             2,
             "Can't attach other.dmp",
+        ),
+        (
+            &upload,
+            &[
+                "windows.dmp",
+                "--type",
+                "unreal",
+                "--attach",
+                "other.netdmp",
+            ],
+            2,
+            "Can't attach other.netdmp",
         ),
         (&upload, &["missing.dmp"], 1, "Can't read missing.dmp"),
         (

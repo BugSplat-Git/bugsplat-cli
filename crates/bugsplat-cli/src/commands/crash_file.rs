@@ -10,6 +10,7 @@ use bugsplat_upload::{CrashFileType, Minidump};
 
 const UNREAL_CONTEXT: &str = "CrashContext.runtime-xml";
 const XML_REPORT: &str = "bsCrashReport.xml";
+const DUMP_EXTENSIONS: [&str; 3] = [".dmp", ".netdmp", ".net64dmp"];
 
 enum Format {
     Minidump,
@@ -92,30 +93,36 @@ pub fn stored_name(kind: CrashFileType, name: &str) -> String {
     match kind {
         CrashFileType::UnrealLinux => UNREAL_CONTEXT.to_string(),
         CrashFileType::Xml => XML_REPORT.to_string(),
-        _ if is_crash_file_name(kind, name) => name.to_string(),
+        _ if has_extension(name, extensions(kind)) => name.to_string(),
         _ => format!("{name}{}", extensions(kind)[0]),
     }
 }
 
-/// Whether a file with this name would be taken for the report's crash file.
-pub fn is_crash_file_name(kind: CrashFileType, name: &str) -> bool {
-    let name = name.to_lowercase();
+/// Whether an attachment with this name could be taken for the report's crash file.
+pub fn is_reserved_name(kind: CrashFileType, name: &str) -> bool {
     match kind {
-        CrashFileType::UnrealLinux => name == UNREAL_CONTEXT.to_lowercase(),
-        CrashFileType::Xml => name.starts_with("bscrashreport") && name.ends_with(".xml"),
-        _ => extensions(kind)
-            .iter()
-            .any(|extension| name.ends_with(extension)),
+        CrashFileType::UnrealLinux => name.eq_ignore_ascii_case(UNREAL_CONTEXT),
+        CrashFileType::Xml => {
+            let name = name.to_lowercase();
+            name.starts_with("bscrashreport") && name.ends_with(".xml")
+        }
+        _ if takes_a_minidump(kind) => has_extension(name, &DUMP_EXTENSIONS),
+        _ => has_extension(name, extensions(kind)),
     }
 }
 
 fn extensions(kind: CrashFileType) -> &'static [&'static str] {
     match kind {
-        CrashFileType::DotNet => &[".dmp", ".netdmp", ".net64dmp"],
+        CrashFileType::DotNet => &DUMP_EXTENSIONS,
         CrashFileType::MacOs | CrashFileType::Ios => &[".crashlog"],
         CrashFileType::Java => &[".jdmp"],
         _ => &[".dmp"],
     }
+}
+
+fn has_extension(name: &str, extensions: &[&str]) -> bool {
+    let name = name.to_lowercase();
+    extensions.iter().any(|extension| name.ends_with(extension))
 }
 
 fn is_apple_crash_report(mut reader: impl BufRead) -> std::io::Result<bool> {
@@ -134,9 +141,12 @@ fn is_apple_crash_report(mut reader: impl BufRead) -> std::io::Result<bool> {
     Ok(threads && images)
 }
 
+/// `Thread 0 Crashed:` or `Thread 1:`, with or without a label after the colon.
 fn is_thread_header(line: &str) -> bool {
-    line.strip_prefix("Thread ")
-        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()) && rest.ends_with(':'))
+    line.strip_prefix("Thread ").is_some_and(|rest| {
+        let after_number = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        after_number.len() < rest.len() && after_number.contains(':')
+    })
 }
 
 /// The name of an XML file's root element, read from the start of the file, which is
@@ -201,11 +211,16 @@ mod tests {
         let is_report = |bytes: &[u8]| is_apple_crash_report(bytes).unwrap();
         assert!(is_report(CRASH_REPORT.as_bytes()));
         assert!(is_report(CRASH_REPORT.replace('\n', "\r\n").as_bytes()));
+        assert!(is_report(
+            b"Thread 0 Crashed:: Dispatch queue: com.apple.main-thread\n\
+              Thread 1:: com.apple.NSEventThread\n\nBinary Images:\n"
+        ));
         for wrong in [
             "Error: boom\n    at main (app.js:1:1)\n",
             "Thread 0 Crashed:\n0   MyApp   0x1 0x1 + 1\n",
             "Binary Images:\n0x1 - 0x2 MyApp\n",
             "Thread safety matters:\nBinary Images:\n",
+            "Thread 12 was running\nBinary Images:\n",
         ] {
             assert!(!is_report(wrong.as_bytes()), "{wrong}");
         }
@@ -283,7 +298,7 @@ mod tests {
             (CrashFileType::Xml, "report.xml", "bsCrashReport.xml"),
         ] {
             assert_eq!(stored_name(kind, name), stored, "{kind:?} {name}");
-            assert!(is_crash_file_name(kind, stored), "{kind:?} {stored}");
+            assert!(is_reserved_name(kind, stored), "{kind:?} {stored}");
         }
     }
 
@@ -297,18 +312,21 @@ mod tests {
             (CrashFileType::UnrealLinux, "MyGame.log"),
             (CrashFileType::Unity, "Player.log"),
             (CrashFileType::MacOs, "app.log"),
+            (CrashFileType::MacOs, "other.dmp"),
+            (CrashFileType::UnrealLinux, "other.netdmp"),
             (CrashFileType::Java, "user.xml"),
             (CrashFileType::Xml, "notes.xml"),
         ] {
-            assert!(!is_crash_file_name(kind, name), "{kind:?} {name}");
+            assert!(!is_reserved_name(kind, name), "{kind:?} {name}");
         }
-        assert!(is_crash_file_name(
-            CrashFileType::Xml,
-            "bsCrashReport-2.xml"
-        ));
-        assert!(is_crash_file_name(
-            CrashFileType::UnrealLinux,
-            "crashcontext.runtime-xml"
-        ));
+        for (kind, name) in [
+            (CrashFileType::Xml, "bsCrashReport-2.xml"),
+            (CrashFileType::UnrealLinux, "crashcontext.runtime-xml"),
+            (CrashFileType::Windows, "other.netdmp"),
+            (CrashFileType::Unreal, "other.net64dmp"),
+            (CrashFileType::Electron, "OTHER.DMP"),
+        ] {
+            assert!(is_reserved_name(kind, name), "{kind:?} {name}");
+        }
     }
 }

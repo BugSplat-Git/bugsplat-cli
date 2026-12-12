@@ -4,6 +4,7 @@
 use bugsplat_core::Error;
 use clap::{Args, Subcommand};
 
+use super::report_upload;
 use super::tool::{self, FILTER_HELP, ToolArguments};
 use crate::context::Context;
 use crate::output::confirm;
@@ -17,6 +18,12 @@ pub enum ReportsCommand {
     Get(GetArgs),
     /// Ask BugSplat to process a crash report again, for example after uploading its symbols
     Reprocess(ReprocessArgs),
+    /// Post a crash file, or an error from a stack trace in text
+    #[command(
+        long_about = report_upload::ABOUT,
+        after_long_help = report_upload::after_help()
+    )]
+    Upload(Box<report_upload::Args>),
 }
 
 #[derive(Debug, Args)]
@@ -132,5 +139,6 @@ pub async fn run(command: ReportsCommand, ctx: &Context) -> anyhow::Result<()> {
                 .flag("force", args.force);
             tool::call(ctx, "reprocess-report", arguments).await
         }
+        ReportsCommand::Upload(args) => report_upload::run(*args, ctx).await,
     }
 }

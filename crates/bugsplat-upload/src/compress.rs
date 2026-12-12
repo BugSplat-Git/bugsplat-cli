@@ -51,13 +51,24 @@ pub(crate) fn gzip(source: &Path, slice: Option<Slice>, tmp_dir: &Path) -> io::R
 }
 
 pub(crate) fn zip(source: &Path, entry_name: &str, tmp_dir: &Path) -> io::Result<Compressed> {
-    let mut reader = File::open(source)?;
-    let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .large_file(reader.metadata()?.len() > u64::from(u32::MAX));
+    zip_files(&[(entry_name, source, u64::MAX)], tmp_dir)
+}
+
+/// One archive holding each file under its entry name, in the order given. Each entry is
+/// a name, a file and the most bytes to read from it, so a file that is still being
+/// written can't grow the archive.
+pub(crate) fn zip_files(entries: &[(&str, &Path, u64)], tmp_dir: &Path) -> io::Result<Compressed> {
     let mut writer = zip::ZipWriter::new(NamedTempFile::new_in(tmp_dir)?);
-    writer.start_file(entry_name, options)?;
-    let source_size = io::copy(&mut reader, &mut writer)?;
+    let mut source_size = 0;
+    for (entry_name, source, limit) in entries {
+        let file = File::open(source)?;
+        let length = file.metadata()?.len().min(*limit);
+        let options = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .large_file(length > u64::from(u32::MAX));
+        writer.start_file(*entry_name, options)?;
+        source_size += io::copy(&mut file.take(*limit), &mut writer)?;
+    }
     finish(writer.finish()?, source_size)
 }
 
@@ -134,6 +145,36 @@ mod tests {
         let mut out = Vec::new();
         entry.read_to_end(&mut out).unwrap();
         assert_eq!(out, contents);
+    }
+
+    #[test]
+    fn zip_files_holds_every_entry_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let (dump, log) = (dir.path().join("crash.dmp"), dir.path().join("app.log"));
+        std::fs::write(&dump, b"MDMP").unwrap();
+        std::fs::write(&log, b"started\n").unwrap();
+        let entries = [
+            ("crash.dmp", dump.as_path(), 4),
+            ("app.log", log.as_path(), 8),
+        ];
+        let compressed = zip_files(&entries, dir.path()).unwrap();
+        assert_eq!(compressed.source_size, 12);
+        let mut archive = zip::ZipArchive::new(File::open(&compressed.path).unwrap()).unwrap();
+        let names: Vec<_> = (0..archive.len())
+            .map(|index| archive.by_index(index).unwrap().name().unwrap().to_string())
+            .collect();
+        assert_eq!(names, ["crash.dmp", "app.log"]);
+    }
+
+    #[test]
+    fn zip_files_reads_no_more_of_a_file_than_its_limit() {
+        let (dir, path) = source(b"started\nstill writing\n");
+        let compressed = zip_files(&[("app.log", path.as_path(), 8)], dir.path()).unwrap();
+        assert_eq!(compressed.source_size, 8);
+        let mut archive = zip::ZipArchive::new(File::open(&compressed.path).unwrap()).unwrap();
+        let mut out = Vec::new();
+        archive.by_index(0).unwrap().read_to_end(&mut out).unwrap();
+        assert_eq!(out, b"started\n");
     }
 
     #[test]

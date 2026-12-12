@@ -240,7 +240,7 @@ async fn a_crash_file_is_zipped_stored_and_committed() {
         field("description", "It takes a minute"),
         field("user", "build-bot"),
         field("attributes", r#"{"runner":"linux-arm64"}"#),
-        field("s3Key", &upload_url),
+        field("s3key", &upload_url),
     ] {
         assert!(body.contains(&expected), "missing {expected:?} in {body}");
     }

@@ -470,7 +470,7 @@ async fn an_explicit_type_wins_and_the_dump_is_stored_as_a_dmp_file() {
         json!([{ "name": "app.mdmp.dmp", "path": "app.mdmp", "size": 100 }])
     );
     assert!(!stdout(&assert).contains("hunter2"));
-    assert!(!stdout(&assert).contains("s3Key"));
+    assert!(!stdout(&assert).to_lowercase().contains("s3key"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -548,7 +548,7 @@ async fn mistakes_are_reported_before_anything_is_sent() {
         ),
         (
             &upload,
-            &["crash.dmp", "--type", "playstation"],
+            &["crash.dmp", "--type", "python"],
             2,
             "invalid value",
         ),
@@ -710,7 +710,12 @@ async fn help_says_what_each_command_is_for() {
             "missing {expected:?} in {upload}"
         );
     }
-    for console in ["playstation", "xbox", "nintendo", "switch"] {
-        assert!(!upload.to_lowercase().contains(console), "{console}");
-    }
+    let types: Vec<&str> = upload
+        .lines()
+        .skip_while(|line| !line.contains("Possible values:"))
+        .skip(1)
+        .map_while(|line| line.trim().strip_prefix("- "))
+        .filter_map(|line| line.split(':').next())
+        .collect();
+    assert_eq!(types, ["windows", "crashpad", "dotnet", "javascript"]);
 }

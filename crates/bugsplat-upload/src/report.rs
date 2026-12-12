@@ -239,19 +239,19 @@ impl ReportClient {
             return report_id(response, "crash_id").await;
         };
 
-        let entries: Vec<(String, PathBuf)> = request
+        let entries: Vec<(String, PathBuf, u64)> = request
             .files
             .iter()
-            .map(|file| (file.name.clone(), file.path.clone()))
+            .map(|file| (file.name.clone(), file.path.clone(), file.size))
             .collect();
         let scratch = tempfile::Builder::new()
             .prefix("bugsplat-report-")
             .tempdir()?;
         let scratch_path = scratch.path().to_path_buf();
         let archive = tokio::task::spawn_blocking(move || {
-            let entries: Vec<(&str, &Path)> = entries
+            let entries: Vec<(&str, &Path, u64)> = entries
                 .iter()
-                .map(|(name, path)| (name.as_str(), path.as_path()))
+                .map(|(name, path, size)| (name.as_str(), path.as_path(), *size))
                 .collect();
             compress::zip_files(&entries, &scratch_path)
         })
@@ -297,7 +297,7 @@ impl ReportClient {
             ));
         }
 
-        let form = text_form(&request.fields).text("s3Key", upload_url);
+        let form = text_form(&request.fields).text("s3key", upload_url);
         let response = self
             .to_bugsplat(self.http.post(request.url.clone()))
             .multipart(form)

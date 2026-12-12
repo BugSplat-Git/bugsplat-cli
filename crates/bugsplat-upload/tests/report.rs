@@ -363,3 +363,40 @@ async fn a_success_without_a_report_id_is_an_error() {
 
     assert!(error.to_string().contains("no report id"), "{error}");
 }
+
+#[tokio::test]
+async fn an_answer_that_is_not_json_is_an_error_with_its_status_and_what_it_says() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/post/feedback/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("<br />\n<b>Fatal error</b>:  Path cannot be empty in file.php"),
+        )
+        .mount(&server)
+        .await;
+    let client = client(&server);
+    let report = report(Content::Feedback {
+        title: "Slow start".to_string(),
+    });
+
+    let error = client.send(&client.request(&report)).await.unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::Api {
+                status: Some(200),
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let message = error.to_string();
+    assert!(message.contains("answered status 200"), "{message}");
+    assert!(message.contains("not JSON"), "{message}");
+    assert!(
+        message.contains("Fatal error : Path cannot be empty in file.php"),
+        "{message}"
+    );
+}

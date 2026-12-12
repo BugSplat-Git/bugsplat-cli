@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod completions;
+pub mod crash_file;
 pub mod databases;
 pub mod defects;
 pub mod feedback;

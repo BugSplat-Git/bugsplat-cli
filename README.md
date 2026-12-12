@@ -112,10 +112,36 @@ Two commands post a report to a database from a script, a CI job or a coding age
 bugsplat feedback create -a my-agent -v 1.4.0 --title "Cache key changes on every run" --attach build.log
 ```
 
-`bugsplat reports upload` posts a crash file, a minidump, for an application and version. With `--stack-trace <file>` and `--type javascript`, it posts an error from the text of a JavaScript stack trace.
+`bugsplat reports upload` posts a crash file for an application and version. A minidump needs no `--type`: the CLI reads the operating system recorded in it and files the report as `windows` or `crashpad`. Any other crash file needs `--type`, and the CLI checks that the file is what its type takes before it sends anything.
 
 ```bash
 bugsplat reports upload crash.dmp -a MyApp -v 2.1.0
+```
+
+| `--type` | The crash file |
+| --- | --- |
+| `windows` | A minidump from a Windows application |
+| `crashpad` | A minidump from Crashpad or Breakpad, on any operating system |
+| `dotnet` | A minidump from a .NET Framework application |
+| `electron` | A minidump from an Electron application |
+| `unity` | A minidump from a Unity player on Windows |
+| `unreal` | The minidump from the crash folder of an Unreal Engine game on Windows |
+| `unreal-linux` | `CrashContext.runtime-xml` from an Unreal Engine crash folder that has no minidump, as on a Linux server |
+| `macos`, `ios` | A crash report in Apple's text format, as PLCrashReporter writes it |
+| `java` | The `.jdmp` file that the BugSplat Java SDK writes for an exception |
+| `xml` | A report in BugSplat's XML format |
+
+`--attach` adds the other files of the same crash, such as a Unity `Player.log` or the rest of an Unreal Engine crash folder:
+
+```bash
+bugsplat reports upload UEMinidump.dmp --type unreal -a MyGame -v 1.0 \
+    --attach CrashContext.runtime-xml --attach MyGame.log
+```
+
+With `--stack-trace <file>` and `--type javascript`, the command posts an error from the text of a JavaScript stack trace, with no crash file.
+
+```bash
+bugsplat reports upload --stack-trace error.txt --type javascript -a build-script -v 3.0.2
 ```
 
 Each command prints the new report's id and its link in the web app, and `--json` prints the same as JSON. `--dry-run` prints what would be sent, including each file and its size, and sends nothing. `--help` on either command describes every flag.

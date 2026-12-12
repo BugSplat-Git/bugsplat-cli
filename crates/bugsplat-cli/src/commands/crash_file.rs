@@ -1,0 +1,314 @@
+//! The file each crash type takes: how to tell a wrong one before anything is sent, and
+//! the name the file has to be stored under.
+
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+
+use bugsplat_core::Error;
+use bugsplat_upload::{CrashFileType, Minidump};
+
+const UNREAL_CONTEXT: &str = "CrashContext.runtime-xml";
+const XML_REPORT: &str = "bsCrashReport.xml";
+
+enum Format {
+    Minidump,
+    AppleCrashReport,
+    Xml { root: &'static str },
+}
+
+fn format(kind: CrashFileType) -> Format {
+    match kind {
+        CrashFileType::Windows
+        | CrashFileType::Crashpad
+        | CrashFileType::DotNet
+        | CrashFileType::Electron
+        | CrashFileType::Unity
+        | CrashFileType::Unreal => Format::Minidump,
+        CrashFileType::MacOs | CrashFileType::Ios => Format::AppleCrashReport,
+        CrashFileType::UnrealLinux => Format::Xml {
+            root: "FGenericCrashContext",
+        },
+        CrashFileType::Java | CrashFileType::Xml => Format::Xml { root: "report" },
+    }
+}
+
+pub fn takes_a_minidump(kind: CrashFileType) -> bool {
+    matches!(format(kind), Format::Minidump)
+}
+
+/// What the file has to be, for an error message.
+fn expects(kind: CrashFileType) -> &'static str {
+    match kind {
+        CrashFileType::Windows
+        | CrashFileType::Crashpad
+        | CrashFileType::DotNet
+        | CrashFileType::Electron
+        | CrashFileType::Unity
+        | CrashFileType::Unreal => "a minidump",
+        CrashFileType::MacOs | CrashFileType::Ios => {
+            "a crash report in Apple's text format, with its threads and a Binary Images section"
+        }
+        CrashFileType::UnrealLinux => {
+            "Unreal Engine's CrashContext.runtime-xml, an XML file whose root element is FGenericCrashContext"
+        }
+        CrashFileType::Java => {
+            "the .jdmp file of the BugSplat Java SDK, an XML file whose root element is report"
+        }
+        CrashFileType::Xml => {
+            "a report in BugSplat's XML format, an XML file whose root element is report"
+        }
+    }
+}
+
+pub fn check(path: &Path, kind: CrashFileType) -> bugsplat_core::Result<()> {
+    let unreadable =
+        |error: std::io::Error| Error::Other(format!("Can't read {}: {error}", path.display()));
+    let matches = match format(kind) {
+        Format::Minidump => {
+            matches!(
+                bugsplat_upload::minidump(path).map_err(unreadable)?,
+                Minidump::Yes(_)
+            )
+        }
+        Format::AppleCrashReport => File::open(path)
+            .and_then(|file| is_apple_crash_report(BufReader::new(file)))
+            .map_err(unreadable)?,
+        Format::Xml { root } => xml_root(path).map_err(unreadable)?.as_deref() == Some(root),
+    };
+    if matches {
+        return Ok(());
+    }
+    Err(Error::Other(format!(
+        "{} is not {}, which --type {} takes.",
+        path.display(),
+        expects(kind),
+        kind.name()
+    )))
+}
+
+/// The name BugSplat needs the crash file of this type to have.
+pub fn stored_name(kind: CrashFileType, name: &str) -> String {
+    match kind {
+        CrashFileType::UnrealLinux => UNREAL_CONTEXT.to_string(),
+        CrashFileType::Xml => XML_REPORT.to_string(),
+        _ if is_crash_file_name(kind, name) => name.to_string(),
+        _ => format!("{name}{}", extensions(kind)[0]),
+    }
+}
+
+/// Whether a file with this name would be taken for the report's crash file.
+pub fn is_crash_file_name(kind: CrashFileType, name: &str) -> bool {
+    let name = name.to_lowercase();
+    match kind {
+        CrashFileType::UnrealLinux => name == UNREAL_CONTEXT.to_lowercase(),
+        CrashFileType::Xml => name.starts_with("bscrashreport") && name.ends_with(".xml"),
+        _ => extensions(kind)
+            .iter()
+            .any(|extension| name.ends_with(extension)),
+    }
+}
+
+fn extensions(kind: CrashFileType) -> &'static [&'static str] {
+    match kind {
+        CrashFileType::DotNet => &[".dmp", ".netdmp", ".net64dmp"],
+        CrashFileType::MacOs | CrashFileType::Ios => &[".crashlog"],
+        CrashFileType::Java => &[".jdmp"],
+        _ => &[".dmp"],
+    }
+}
+
+fn is_apple_crash_report(mut reader: impl BufRead) -> std::io::Result<bool> {
+    let mut threads = false;
+    let mut images = false;
+    let mut line = Vec::new();
+    while reader.read_until(b'\n', &mut line)? > 0 {
+        let Ok(text) = std::str::from_utf8(&line) else {
+            return Ok(false);
+        };
+        let text = text.trim_end();
+        threads |= is_thread_header(text);
+        images |= text == "Binary Images:";
+        line.clear();
+    }
+    Ok(threads && images)
+}
+
+fn is_thread_header(line: &str) -> bool {
+    line.strip_prefix("Thread ")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()) && rest.ends_with(':'))
+}
+
+/// The name of an XML file's root element, read from the start of the file, which is
+/// UTF-8 or, with a byte order mark, UTF-16.
+fn xml_root(path: &Path) -> std::io::Result<Option<String>> {
+    let mut start = Vec::new();
+    File::open(path)?.take(8192).read_to_end(&mut start)?;
+    Ok(root_element(&decode(&start)))
+}
+
+fn decode(bytes: &[u8]) -> String {
+    let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| unit(*pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+fn root_element(text: &str) -> Option<String> {
+    let mut rest = text.trim_start();
+    loop {
+        let skipped = if rest.starts_with("<?") {
+            rest.find("?>").map(|end| end + 2)
+        } else if rest.starts_with("<!--") {
+            rest.find("-->").map(|end| end + 3)
+        } else if rest.starts_with("<!") {
+            rest.find('>').map(|end| end + 1)
+        } else {
+            break;
+        };
+        rest = rest[skipped?..].trim_start();
+    }
+    let name: String = rest
+        .strip_prefix('<')?
+        .chars()
+        .take_while(|c| !c.is_whitespace() && !matches!(c, '>' | '/'))
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CRASH_REPORT: &str = "Incident Identifier: 84053325\nProcess: MyApp [8227]\n\n\
+        Thread 0 Crashed:\n0   MyApp   0x000000010d4d0d7f 0x10d4cf000 + 7551\n\n\
+        Thread 1:\n0   libsystem_kernel.dylib   0x00007fff 0x7fff + 1\n\n\
+        Binary Images:\n       0x10d4cf000 -        0x10d4d2fff +MyApp x86_64  <uuid> /MyApp\n";
+
+    #[test]
+    fn an_apple_crash_report_has_threads_and_binary_images() {
+        let is_report = |bytes: &[u8]| is_apple_crash_report(bytes).unwrap();
+        assert!(is_report(CRASH_REPORT.as_bytes()));
+        assert!(is_report(CRASH_REPORT.replace('\n', "\r\n").as_bytes()));
+        for wrong in [
+            "Error: boom\n    at main (app.js:1:1)\n",
+            "Thread 0 Crashed:\n0   MyApp   0x1 0x1 + 1\n",
+            "Binary Images:\n0x1 - 0x2 MyApp\n",
+            "Thread safety matters:\nBinary Images:\n",
+        ] {
+            assert!(!is_report(wrong.as_bytes()), "{wrong}");
+        }
+        let mut binary = b"plcrash\x01\xff\xfe\n".to_vec();
+        binary.extend_from_slice(CRASH_REPORT.as_bytes());
+        assert!(!is_report(&binary));
+    }
+
+    #[test]
+    fn the_root_element_is_read_past_the_declaration_and_comments() {
+        for (text, root) in [
+            ("<report>\n <process>", Some("report")),
+            (
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<FGenericCrashContext>",
+                Some("FGenericCrashContext"),
+            ),
+            (
+                "<?xml version=\"1.0\"?><!-- made by hand --><!DOCTYPE report><report id=\"1\">",
+                Some("report"),
+            ),
+            ("<report/>", Some("report")),
+            ("Error: boom", None),
+            ("<?xml version=\"1.0\"", None),
+            ("", None),
+        ] {
+            assert_eq!(root_element(text).as_deref(), root, "{text}");
+        }
+    }
+
+    #[test]
+    fn xml_is_read_as_utf8_or_utf16() {
+        let text = "<?xml version=\"1.0\"?>\n<FGenericCrashContext>";
+        let utf16 = |unit: fn(u16) -> [u8; 2], bom: [u8; 2]| {
+            let mut bytes = bom.to_vec();
+            bytes.extend(text.encode_utf16().flat_map(unit));
+            bytes
+        };
+        let mut with_bom = vec![0xef, 0xbb, 0xbf];
+        with_bom.extend_from_slice(text.as_bytes());
+        for bytes in [
+            text.as_bytes().to_vec(),
+            with_bom,
+            utf16(u16::to_le_bytes, [0xff, 0xfe]),
+            utf16(u16::to_be_bytes, [0xfe, 0xff]),
+        ] {
+            assert_eq!(
+                root_element(&decode(&bytes)).as_deref(),
+                Some("FGenericCrashContext")
+            );
+        }
+    }
+
+    #[test]
+    fn the_crash_file_is_stored_under_the_name_its_type_needs() {
+        for (kind, name, stored) in [
+            (CrashFileType::Windows, "crash.dmp", "crash.dmp"),
+            (CrashFileType::Windows, "CRASH.DMP", "CRASH.DMP"),
+            (CrashFileType::Windows, "app.mdmp", "app.mdmp.dmp"),
+            (CrashFileType::Windows, "app.netdmp", "app.netdmp.dmp"),
+            (CrashFileType::DotNet, "app.netdmp", "app.netdmp"),
+            (CrashFileType::DotNet, "app.net64dmp", "app.net64dmp"),
+            (CrashFileType::DotNet, "minidump", "minidump.dmp"),
+            (CrashFileType::Electron, "a1b2.dmp", "a1b2.dmp"),
+            (CrashFileType::Unity, "crash.dmp", "crash.dmp"),
+            (CrashFileType::Unreal, "UEMinidump.dmp", "UEMinidump.dmp"),
+            (
+                CrashFileType::UnrealLinux,
+                "context.xml",
+                "CrashContext.runtime-xml",
+            ),
+            (CrashFileType::MacOs, "MyApp.crash", "MyApp.crash.crashlog"),
+            (CrashFileType::Ios, "crash.crashlog", "crash.crashlog"),
+            (CrashFileType::Java, "stack.jdmp", "stack.jdmp"),
+            (CrashFileType::Java, "stack.xml", "stack.xml.jdmp"),
+            (CrashFileType::Xml, "report.xml", "bsCrashReport.xml"),
+        ] {
+            assert_eq!(stored_name(kind, name), stored, "{kind:?} {name}");
+            assert!(is_crash_file_name(kind, stored), "{kind:?} {stored}");
+        }
+    }
+
+    #[test]
+    fn other_files_of_a_report_keep_their_names() {
+        for (kind, name) in [
+            (CrashFileType::Windows, "app.log"),
+            (CrashFileType::Unreal, "CrashContext.runtime-xml"),
+            (CrashFileType::Unreal, "MyGame.log"),
+            (CrashFileType::UnrealLinux, "Diagnostics.txt"),
+            (CrashFileType::UnrealLinux, "MyGame.log"),
+            (CrashFileType::Unity, "Player.log"),
+            (CrashFileType::MacOs, "app.log"),
+            (CrashFileType::Java, "user.xml"),
+            (CrashFileType::Xml, "notes.xml"),
+        ] {
+            assert!(!is_crash_file_name(kind, name), "{kind:?} {name}");
+        }
+        assert!(is_crash_file_name(
+            CrashFileType::Xml,
+            "bsCrashReport-2.xml"
+        ));
+        assert!(is_crash_file_name(
+            CrashFileType::UnrealLinux,
+            "crashcontext.runtime-xml"
+        ));
+    }
+}

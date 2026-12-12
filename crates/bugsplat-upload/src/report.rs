@@ -32,23 +32,63 @@ pub enum CrashFileType {
     Windows,
     Crashpad,
     DotNet,
+    Electron,
+    Unity,
+    Unreal,
+    UnrealLinux,
+    MacOs,
+    Ios,
+    Java,
+    Xml,
 }
 
 impl CrashFileType {
+    pub const ALL: [Self; 11] = [
+        Self::Windows,
+        Self::Crashpad,
+        Self::DotNet,
+        Self::Electron,
+        Self::Unity,
+        Self::Unreal,
+        Self::UnrealLinux,
+        Self::MacOs,
+        Self::Ios,
+        Self::Java,
+        Self::Xml,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Windows => "windows",
             Self::Crashpad => "crashpad",
             Self::DotNet => "dotnet",
+            Self::Electron => "electron",
+            Self::Unity => "unity",
+            Self::Unreal => "unreal",
+            Self::UnrealLinux => "unreal-linux",
+            Self::MacOs => "macos",
+            Self::Ios => "ios",
+            Self::Java => "java",
+            Self::Xml => "xml",
         }
     }
 
-    /// The names and ids `@bugsplat/js-api-client` sends.
+    /// The `crashType` and `crashTypeId` of the commit request. BugSplat goes by the id;
+    /// the names are the ones its SDKs and `@bugsplat/js-api-client` send, or else the
+    /// ones in its Crash Type Reference.
     fn server_type(self) -> (&'static str, u32) {
         match self {
             Self::Windows => ("Windows.Native", 1),
             Self::Crashpad => ("Crashpad", 5),
             Self::DotNet => ("Windows.NET", 8),
+            Self::Electron => ("Electron", 22),
+            Self::Unity => ("Unity.Native", 15),
+            Self::Unreal => ("UE4Native", 17),
+            Self::UnrealLinux => ("UE4LinuxServer", 16),
+            Self::MacOs => ("macOS", 13),
+            Self::Ios => ("iOS", 26),
+            Self::Java => ("Java", 4),
+            Self::Xml => ("Xml.Report", 21),
         }
     }
 }
@@ -355,8 +395,41 @@ async fn json(response: reqwest::Result<Response>) -> Result<Value> {
     if status != 200 {
         return Err(Error::api(status, rejection(status, &body)));
     }
-    serde_json::from_str(&body)
-        .map_err(|_| Error::api(status, format!("{FAILED}: the response was not JSON")))
+    serde_json::from_str(&body).map_err(|_| Error::api(status, not_json(status, &body)))
+}
+
+fn not_json(status: u16, body: &str) -> String {
+    let said = match plain_text(body) {
+        Some(text) => format!(": {text}"),
+        None => String::new(),
+    };
+    format!("{FAILED}: the server answered status {status} with something that is not JSON{said}")
+}
+
+/// What a page of HTML or plain text says, without its tags, cut to a line.
+fn plain_text(body: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in body.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                text.push(' ');
+            }
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    let text: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
+    (!text.is_empty()).then_some(text)
 }
 
 fn rejection(status: u16, body: &str) -> String {
@@ -535,11 +608,21 @@ mod tests {
             path: PathBuf::from(name),
             size: 1,
         };
-        for (kind, name, id) in [
+        let types = [
             (CrashFileType::Windows, "Windows.Native", "1"),
             (CrashFileType::Crashpad, "Crashpad", "5"),
             (CrashFileType::DotNet, "Windows.NET", "8"),
-        ] {
+            (CrashFileType::Electron, "Electron", "22"),
+            (CrashFileType::Unity, "Unity.Native", "15"),
+            (CrashFileType::Unreal, "UE4Native", "17"),
+            (CrashFileType::UnrealLinux, "UE4LinuxServer", "16"),
+            (CrashFileType::MacOs, "macOS", "13"),
+            (CrashFileType::Ios, "iOS", "26"),
+            (CrashFileType::Java, "Java", "4"),
+            (CrashFileType::Xml, "Xml.Report", "21"),
+        ];
+        assert_eq!(types.map(|(kind, ..)| kind), CrashFileType::ALL);
+        for (kind, name, id) in types {
             let report = Report {
                 attachments: vec![file("app.log")],
                 content: Content::CrashFile {
@@ -588,5 +671,22 @@ mod tests {
             rejection(400, "line one\r\n\x1b[31mline two"),
             "BugSplat did not take the report: line one [31mline two (status 400)"
         );
+    }
+
+    #[test]
+    fn an_answer_that_is_not_json_is_reported_with_its_status_and_text() {
+        assert_eq!(
+            not_json(
+                200,
+                "<br />\n<b>Fatal error</b>:  Uncaught ValueError: Path cannot be empty in /var/www/file_fns.php:12"
+            ),
+            "BugSplat did not take the report: the server answered status 200 with something that is not JSON: Fatal error : Uncaught ValueError: Path cannot be empty in /var/www/file_fns.php:12"
+        );
+        assert_eq!(
+            not_json(200, ""),
+            "BugSplat did not take the report: the server answered status 200 with something that is not JSON"
+        );
+        assert_eq!(plain_text(&"x".repeat(500)).unwrap().len(), 200);
+        assert_eq!(plain_text("<html><body>\n</body></html>"), None);
     }
 }

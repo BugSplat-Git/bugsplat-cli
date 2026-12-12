@@ -142,6 +142,15 @@ fn minidump(platform_id: u32) -> Vec<u8> {
     bytes
 }
 
+const CRASH_REPORT: &str = "Incident Identifier: 84053325\nProcess: MyApp [8227]\n\n\
+    Thread 0 Crashed:\n0   MyApp   0x000000010d4d0d7f 0x10d4cf000 + 7551\n\n\
+    Binary Images:\n       0x10d4cf000 -        0x10d4d2fff +MyApp x86_64  <uuid> /MyApp\n";
+
+const XML_REPORT: &str = "<report>\n <process>\n  <exception><code>FATAL ERROR</code></exception>\n </process>\n</report>\n";
+
+const CRASH_CONTEXT: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<FGenericCrashContext>\n\
+    <RuntimeProperties><CrashType>Crash</CrashType></RuntimeProperties>\n</FGenericCrashContext>\n";
+
 const STACK: &str = "TypeError: Cannot read properties of undefined (reading 'name')\n    at loadConfig (/work/build.js:12:25)\n    at main (/work/build.js:40:3)\n";
 
 fn project() -> tempfile::TempDir {
@@ -150,6 +159,11 @@ fn project() -> tempfile::TempDir {
     fs::write(dir.path().join("error.txt"), STACK).unwrap();
     fs::write(dir.path().join("crash.dmp"), minidump(MACOS)).unwrap();
     fs::write(dir.path().join("windows.dmp"), minidump(WINDOWS)).unwrap();
+    fs::write(dir.path().join("MyApp.crash"), CRASH_REPORT).unwrap();
+    fs::write(dir.path().join("report.xml"), XML_REPORT).unwrap();
+    fs::write(dir.path().join("stack.jdmp"), XML_REPORT).unwrap();
+    fs::write(dir.path().join("context.xml"), CRASH_CONTEXT).unwrap();
+    fs::write(dir.path().join("Player.log"), b"Crash!!!\n").unwrap();
     dir
 }
 
@@ -474,6 +488,129 @@ async fn an_explicit_type_wins_and_the_dump_is_stored_as_a_dmp_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn each_crash_file_type_is_committed_under_its_id_with_its_file_named_as_the_type_needs() {
+    struct Case {
+        kind: &'static str,
+        file: &'static str,
+        attachments: &'static [&'static str],
+        sent_as: (&'static str, &'static str),
+        stored: &'static [&'static str],
+    }
+    let case = |kind, file, attachments, sent_as, stored| Case {
+        kind,
+        file,
+        attachments,
+        sent_as,
+        stored,
+    };
+    let cases = [
+        case(
+            "electron",
+            "crash.dmp",
+            &[],
+            ("Electron", "22"),
+            &["crash.dmp"],
+        ),
+        case(
+            "unity",
+            "windows.dmp",
+            &["Player.log"],
+            ("Unity.Native", "15"),
+            &["windows.dmp", "Player.log"],
+        ),
+        case(
+            "unreal",
+            "windows.dmp",
+            &["CrashContext.runtime-xml", "build.log"],
+            ("UE4Native", "17"),
+            &["windows.dmp", "CrashContext.runtime-xml", "build.log"],
+        ),
+        case(
+            "unreal-linux",
+            "context.xml",
+            &["build.log"],
+            ("UE4LinuxServer", "16"),
+            &["CrashContext.runtime-xml", "build.log"],
+        ),
+        case(
+            "macos",
+            "MyApp.crash",
+            &[],
+            ("macOS", "13"),
+            &["MyApp.crash.crashlog"],
+        ),
+        case(
+            "ios",
+            "MyApp.crash",
+            &["build.log"],
+            ("iOS", "26"),
+            &["MyApp.crash.crashlog", "build.log"],
+        ),
+        case("java", "stack.jdmp", &[], ("Java", "4"), &["stack.jdmp"]),
+        case(
+            "xml",
+            "report.xml",
+            &["build.log"],
+            ("Xml.Report", "21"),
+            &["bsCrashReport.xml", "build.log"],
+        ),
+    ];
+    for Case {
+        kind,
+        file,
+        attachments,
+        sent_as: (name, id),
+        stored,
+    } in cases
+    {
+        let server = server().await;
+        let dir = project();
+        fs::write(dir.path().join("CrashContext.runtime-xml"), CRASH_CONTEXT).unwrap();
+        let mut command = bugsplat(&server, dir.path());
+        command.args(["--json", "reports", "upload", file, "--type", kind]);
+        command.args(["-b", "fred", "-a", "MyApp", "-v", "2.1.0"]);
+        for attachment in attachments {
+            command.args(["--attach", attachment]);
+        }
+
+        let assert = run(command).await.success();
+
+        assert_eq!(stderr(&assert), "", "{kind}");
+        let output: Value = serde_json::from_str(&stdout(&assert)).unwrap();
+        assert_eq!(output["id"], json!(4822), "{kind}");
+        assert_eq!(output["type"], json!(kind));
+        assert_eq!(output["request"]["fields"]["crashType"], json!(name));
+        assert_eq!(output["request"]["fields"]["crashTypeId"], json!(id));
+        assert_eq!(output["request"]["files"][0]["path"], json!(file));
+        let names: Vec<&str> = output["request"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, stored, "{kind}");
+        let requests = requests(&server).await;
+        assert_eq!(
+            sent(&requests),
+            [
+                "GET /api/getCrashUploadUrl",
+                "PUT /bucket/crash.zip",
+                "POST /api/commitS3CrashUpload"
+            ],
+            "{kind}"
+        );
+        assert_only_what_was_passed(&requests);
+        let archive = body_text(&requests[1]);
+        for name in stored {
+            assert!(archive.contains(name), "{kind}: no {name} in the archive");
+        }
+        let commit = body_text(&requests[2]);
+        assert!(commit.contains(&field("crashType", name)), "{commit}");
+        assert!(commit.contains(&field("crashTypeId", id)), "{commit}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_stack_trace_is_posted_from_a_file_or_standard_input() {
     for from_stdin in [false, true] {
         let server = server().await;
@@ -512,6 +649,9 @@ async fn mistakes_are_reported_before_anything_is_sent() {
     fs::write(dir.path().join("empty.log"), b"").unwrap();
     fs::write(dir.path().join("feedback.json"), b"{}").unwrap();
     fs::write(dir.path().join("other.dmp"), minidump(MACOS)).unwrap();
+    fs::write(dir.path().join("bsCrashReport.xml"), XML_REPORT).unwrap();
+    fs::write(dir.path().join("CrashContext.runtime-xml"), CRASH_CONTEXT).unwrap();
+    fs::write(dir.path().join("other.crashlog"), CRASH_REPORT).unwrap();
     fs::create_dir(dir.path().join("logs")).unwrap();
     fs::write(dir.path().join("logs/build.log"), b"another").unwrap();
     let upload = [
@@ -520,7 +660,7 @@ async fn mistakes_are_reported_before_anything_is_sent() {
     let feedback = [
         "feedback", "create", "-b", "fred", "-a", "my-agent", "-v", "1",
     ];
-    let cases: [(&[&str], &[&str], i32, &str); 16] = [
+    let cases: [(&[&str], &[&str], i32, &str); 27] = [
         (&upload, &[], 2, "<FILE>"),
         (
             &upload,
@@ -552,7 +692,96 @@ async fn mistakes_are_reported_before_anything_is_sent() {
             2,
             "invalid value",
         ),
-        (&upload, &["error.txt"], 1, "error.txt is not a minidump"),
+        (
+            &upload,
+            &["error.txt"],
+            2,
+            "error.txt is not a minidump, so it needs --type: unreal-linux, macos, ios, java or xml.",
+        ),
+        (
+            &upload,
+            &["error.txt", "--type", "unreal"],
+            1,
+            "error.txt is not a minidump, which --type unreal takes.",
+        ),
+        (
+            &upload,
+            &["MyApp.crash", "--type", "electron"],
+            1,
+            "MyApp.crash is not a minidump, which --type electron takes.",
+        ),
+        (
+            &upload,
+            &["error.txt", "--type", "macos"],
+            1,
+            "error.txt is not a crash report in Apple's text format",
+        ),
+        (
+            &upload,
+            &["crash.dmp", "--type", "ios"],
+            1,
+            "which --type ios takes.",
+        ),
+        (
+            &upload,
+            &["context.xml", "--type", "xml"],
+            1,
+            "context.xml is not a report in BugSplat's XML format",
+        ),
+        (
+            &upload,
+            &["error.txt", "--type", "java"],
+            1,
+            "error.txt is not the .jdmp file of the BugSplat Java SDK",
+        ),
+        (
+            &upload,
+            &["report.xml", "--type", "unreal-linux"],
+            1,
+            "report.xml is not Unreal Engine's CrashContext.runtime-xml",
+        ),
+        (
+            &upload,
+            &[
+                "report.xml",
+                "--type",
+                "xml",
+                "--attach",
+                "bsCrashReport.xml",
+            ],
+            2,
+            "Can't attach bsCrashReport.xml",
+        ),
+        (
+            &upload,
+            &[
+                "context.xml",
+                "--type",
+                "unreal-linux",
+                "--attach",
+                "CrashContext.runtime-xml",
+            ],
+            2,
+            "Can't attach CrashContext.runtime-xml",
+        ),
+        (
+            &upload,
+            &[
+                "MyApp.crash",
+                "--type",
+                "macos",
+                "--attach",
+                "other.crashlog",
+            ],
+            2,
+            "Can't attach other.crashlog",
+        ),
+        (
+            &upload,
+            &["windows.dmp", "--type", "unity", "--attach", "other.dmp"],
+            2,
+            "Can't attach other.dmp",
+        ),
         (&upload, &["missing.dmp"], 1, "Can't read missing.dmp"),
         (
             &upload,
@@ -693,14 +922,10 @@ async fn help_says_what_each_command_is_for() {
 
     let upload = help(&["reports", "upload", "--help"]).await;
     for expected in [
-        "A crash file: a minidump",
-        "move crashes into BugSplat from another",
+        "A crash file: a minidump, or with --type another kind of crash file",
+        "move crashes into BugSplat from",
         "An error, from the text of its stack trace",
         "--stack-trace <FILE|->",
-        "windows:",
-        "crashpad:",
-        "dotnet:",
-        "javascript:",
         "Without --type",
         "No sign-in is needed",
         "Examples:",
@@ -717,5 +942,21 @@ async fn help_says_what_each_command_is_for() {
         .map_while(|line| line.trim().strip_prefix("- "))
         .filter_map(|line| line.split(':').next())
         .collect();
-    assert_eq!(types, ["windows", "crashpad", "dotnet", "javascript"]);
+    assert_eq!(
+        types,
+        [
+            "windows",
+            "crashpad",
+            "dotnet",
+            "electron",
+            "unity",
+            "unreal",
+            "unreal-linux",
+            "macos",
+            "ios",
+            "java",
+            "xml",
+            "javascript"
+        ]
+    );
 }

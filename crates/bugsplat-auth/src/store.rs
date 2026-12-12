@@ -302,6 +302,7 @@ mod tests {
             client_id: "client".into(),
             token_endpoint: format!("{API}/oauth/token"),
             email: None,
+            revocation_endpoint: Some(format!("{API}/oauth/revoke")),
         }
     }
 

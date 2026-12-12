@@ -106,7 +106,7 @@ This GitHub Actions step uploads the Windows symbols of a build. It assumes an e
 
 Two commands post a report to a database from a script, a CI job or a coding agent. Neither needs a sign-in, and both take the database from `--database` or `BUGSPLAT_DATABASE`. A report holds only what the flags pass: the CLI adds no user, email, host name or environment variable.
 
-`bugsplat feedback create` posts a User Feedback report: a group, with an optional description, user, email, attributes and attached files. The group is the category the feedback is filed under, for example Bug, Friction, Configuration or Idea, and feedback in the same group forms one crash group. The specifics of a report go in `--description`.
+`bugsplat feedback create` posts a User Feedback report: a group, with an optional description, user, email, attributes and attached files. The group is the category the feedback is filed under, for example Bug, Friction, Configuration or Idea. A group can be narrower, such as `UX (Menus)`, `UX (Gameplay)` or `UX (Characters)`. Feedback in the same group forms one crash group, and the specifics of a report go in `--description`.
 
 ```bash
 bugsplat feedback create -a my-agent -v 1.4.0 --group Friction \

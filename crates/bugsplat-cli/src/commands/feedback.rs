@@ -15,9 +15,10 @@ point of friction in a tool, a comment from a user. The report is filed in the d
 next to its crash reports, under the application and version you name.
 
 The group is the category the feedback is filed under, for example Bug, Friction,
-Configuration or Idea. Feedback in the same group forms one crash group, so the
-database's defect tracker and alerts work for it as they do for crashes. The specifics
-of a report go in --description.
+Configuration or Idea. A group can be narrower, for example \"UX (Menus)\",
+\"UX (Gameplay)\" or \"UX (Characters)\". Feedback in the same group forms one crash
+group, so the database's defect tracker and alerts work for it as they do for crashes.
+The specifics of a report go in --description.
 
 To post a crash file or a stack trace, use `bugsplat reports upload`.";
 

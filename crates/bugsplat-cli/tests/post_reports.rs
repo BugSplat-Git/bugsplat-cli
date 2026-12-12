@@ -930,6 +930,7 @@ async fn help_says_what_each_command_is_for() {
         "Examples:",
         "--group <TEXT>",
         "for example Bug, Friction, Configuration or Idea",
+        "A group can be narrower, for example \"UX (Menus)\"",
         "Feedback in the same group forms one crash group",
         "--attribute <NAME=VALUE>",
         "--attach <FILE>",

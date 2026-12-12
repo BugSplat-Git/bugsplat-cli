@@ -29,12 +29,12 @@ install-path = "~/.bugsplat/bin"
 # The updater downloads from GitHub Releases, which it can't do while the repository is private.
 install-updater = false
 
-# npm is the primary installer, as @bugsplat/cli. publish-npm.yml publishes the package from
+# npm is the primary installer, as @bugsplat/cli. publish.yml publishes the package from
 # the GitHub Release with npm trusted publishing (RELEASING.md). dist's own publish job
 # (`publish-jobs = ["npm"]`) signs in with a token, which npm is retiring for publishing.
 npm-scope = "@bugsplat"
 npm-package = "cli"
-publish-jobs = ["./publish-npm"]
+publish-jobs = ["./publish"]
 publish-prereleases = true
 
 # macOS signing with the Developer ID certificate in the `release` environment's secrets
@@ -47,7 +47,7 @@ github-build-setup = "../release-build-setup.yml"
 # run before `host` and fail the release unless every Windows executable is validly signed
 # and timestamped and every macOS binary is signed with a Developer ID certificate.
 global-artifacts-jobs = ["./verify-windows-signatures", "./verify-macos-signatures"]
-github-custom-job-permissions = { "verify-windows-signatures" = { contents = "read" }, "verify-macos-signatures" = { contents = "read" }, "publish-npm" = { contents = "read", id-token = "write" } }
+github-custom-job-permissions = { "verify-windows-signatures" = { contents = "read" }, "verify-macos-signatures" = { contents = "read" }, "publish" = { contents = "read", id-token = "write" } }
 
 # The Linux builds run in a container with a C++ compiler for musl. Breakpad .sym generation
 # (symbolic-demangle) compiles C++, and Ubuntu's musl-tools has only the C compiler `musl-gcc`.

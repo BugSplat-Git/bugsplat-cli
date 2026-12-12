@@ -117,7 +117,7 @@ Each of these needs a person with access we do not give to automation.
 
 ## Publishing to npm
 
-After `host` creates the GitHub Release, `release.yml` calls `.github/workflows/publish-npm.yml` (`publish-jobs` in `dist-workspace.toml`). That job downloads `bugsplat-cli-npm-package.tar.gz` from the release and publishes it with npm's [trusted publishing](https://docs.npmjs.com/trusted-publishers): npm accepts the GitHub Actions run itself, so no npm token is stored anywhere. A release is published under npm's `latest` tag and a prerelease under `next`, so `npm install @bugsplat/cli` gets a prerelease only when asked for it. `announce` waits for the publish job, but the GitHub Release already exists when it runs, so a failed publish leaves a release without an npm package.
+After `host` creates the GitHub Release, `release.yml` calls `.github/workflows/publish.yml` (`publish-jobs` in `dist-workspace.toml`). That job downloads `bugsplat-cli-npm-package.tar.gz` from the release and publishes it with npm's [trusted publishing](https://docs.npmjs.com/trusted-publishers): npm accepts the GitHub Actions run itself, so no npm token is stored anywhere. A release is published under npm's `latest` tag and a prerelease under `next`, so `npm install @bugsplat/cli` gets a prerelease only when asked for it. `announce` waits for the publish job, but the GitHub Release already exists when it runs, so a failed publish leaves a release without an npm package.
 
 We use our own job in place of dist's (`publish-jobs = ["npm"]`), which signs in with an `NPM_TOKEN` secret on Node.js 20. npm's [access token page](https://docs.npmjs.com/about-access-tokens) says publishing new versions directly with a token will be removed in January 2027. Trusted publishing needs Node.js 22.14 or later, npm 11.5.1 or later and the `id-token: write` permission; the job runs Node.js 24.
 
@@ -132,7 +132,7 @@ Someone with publish rights in the `@bugsplat` organization adds it on npmjs.com
 | Workflow filename | `release.yml` |
 | Environment name | `release` |
 
-- The workflow filename is `release.yml`, the workflow the tag starts, not `publish-npm.yml`: npm checks the calling workflow's name when the publish runs in a reusable workflow.
+- The workflow filename is `release.yml`, the workflow the tag starts, not `publish.yml`: npm checks the calling workflow's name when the publish runs in a reusable workflow.
 - Under allowed actions, permit `npm publish`. A configuration created after 2026-09-03 allows only `npm stage publish` until you do.
 - npm does not check the configuration when you save it; a mistake shows only when the job publishes.
 - npm drops a new configuration that has not published within two days, so add it shortly before the release that will use it.

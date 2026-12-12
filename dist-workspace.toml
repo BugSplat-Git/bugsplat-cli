@@ -20,20 +20,22 @@ checksum = "sha256"
 # Not dist's default .tar.xz: the npm package and the shell installer unpack with the system
 # `tar`, and slim container images (node:22-slim, for one) have no `xz`.
 unix-archive = ".tar.gz"
-# Release builds run only for `v*` version tags, never for pull requests. The namespace is also
-# why the generated workflow is named `v-release.yml`. To build every target without a release,
-# run the "Build release artifacts" workflow (build-artifacts.yml) by hand.
-tag-namespace = "v"
+# Release builds run for version tags, never for pull requests. No tag-namespace: dist would
+# prefix it to the workflow's file name, and npm's trusted publisher names that file. Signing
+# needs the `release` environment, which allows only `v*` tags. To build every target without
+# a release, run the "Build release artifacts" workflow (build-artifacts.yml) by hand.
 pr-run-mode = "skip"
 install-path = "~/.bugsplat/bin"
 # The updater downloads from GitHub Releases, which it can't do while the repository is private.
 install-updater = false
 
-# npm is the primary installer, as @bugsplat/cli. A release builds the package and attaches it
-# to the GitHub Release; a person publishes it from there (RELEASING.md). dist's own publish
-# job (`publish-jobs = ["npm"]`) signs in with a token, which npm is retiring for publishing.
+# npm is the primary installer, as @bugsplat/cli. publish-npm.yml publishes the package from
+# the GitHub Release with npm trusted publishing (RELEASING.md). dist's own publish job
+# (`publish-jobs = ["npm"]`) signs in with a token, which npm is retiring for publishing.
 npm-scope = "@bugsplat"
 npm-package = "cli"
+publish-jobs = ["./publish-npm"]
+publish-prereleases = true
 
 # macOS signing with the Developer ID certificate in the `release` environment's secrets
 # (RELEASING.md). The build-setup step makes dist sign with the hardened runtime.
@@ -45,7 +47,7 @@ github-build-setup = "../release-build-setup.yml"
 # run before `host` and fail the release unless every Windows executable is validly signed
 # and timestamped and every macOS binary is signed with a Developer ID certificate.
 global-artifacts-jobs = ["./verify-windows-signatures", "./verify-macos-signatures"]
-github-custom-job-permissions = { "verify-windows-signatures" = { contents = "read" }, "verify-macos-signatures" = { contents = "read" } }
+github-custom-job-permissions = { "verify-windows-signatures" = { contents = "read" }, "verify-macos-signatures" = { contents = "read" }, "publish-npm" = { contents = "read", id-token = "write" } }
 
 # The Linux builds run in a container with a C++ compiler for musl. Breakpad .sym generation
 # (symbolic-demangle) compiles C++, and Ubuntu's musl-tools has only the C compiler `musl-gcc`.

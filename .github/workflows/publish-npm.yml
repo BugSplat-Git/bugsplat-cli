@@ -1,0 +1,42 @@
+name: Publish to npm
+
+# Called by release.yml (dist's `publish-jobs` in dist-workspace.toml) after `host` has created
+# the GitHub Release. Publishes with npm trusted publishing: no token is stored anywhere, and
+# npm's trusted publisher for @bugsplat/cli names release.yml, the calling workflow, and the
+# `release` environment. A prerelease is published under the `next` tag, so `latest` moves
+# only for a release.
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish @bugsplat/cli
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    env:
+      TAG: ${{ fromJson(inputs.plan).announcement_tag }}
+      PRERELEASE: ${{ fromJson(inputs.plan).announcement_is_prerelease }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Download the npm package from the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern bugsplat-cli-npm-package.tar.gz
+      - name: Publish
+        run: |
+          dist_tag=latest
+          if [ "$PRERELEASE" = "true" ]; then dist_tag=next; fi
+          npm --version
+          npm publish --access public --tag "$dist_tag" ./bugsplat-cli-npm-package.tar.gz

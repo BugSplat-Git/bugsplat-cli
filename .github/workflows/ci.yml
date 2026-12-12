@@ -32,9 +32,9 @@ jobs:
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install --no-self-update
       - run: cargo fmt --all --check
-      # A tagged release stops at its first job when v-release.yml differs from what dist
+      # A tagged release stops at its first job when release.yml differs from what dist
       # generates from dist-workspace.toml, so catch that in the pull request instead.
-      - name: Check v-release.yml is what dist generates
+      - name: Check release.yml is what dist generates
         # An explicit bash runs with pipefail, so a failed download fails the step.
         shell: bash
         run: |

@@ -1,6 +1,6 @@
 name: Verify Windows signatures
 
-# Called by v-release.yml (dist's `global-artifacts-jobs` in dist-workspace.toml) after the
+# Called by release.yml (dist's `global-artifacts-jobs` in dist-workspace.toml) after the
 # builds. `host`, which creates the GitHub Release, waits for it and runs only if it passed.
 # dist skips signing silently on any host but x64 Windows, so this is what stops an unsigned
 # Windows executable from being released.

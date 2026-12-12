@@ -2,7 +2,7 @@ name: Build release artifacts
 
 # Builds what a release would build, for every target, and keeps the result as workflow
 # artifacts. It never tags, creates a GitHub Release or publishes a package; only
-# v-release.yml does, and only for a `v*` tag.
+# release.yml does, for a version tag.
 #
 # Manual only: in a private repository the two macOS jobs bill at 10x and the Windows jobs
 # at 2x the Linux rate.
@@ -22,7 +22,7 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
-  # The jobs below repeat the steps of v-release.yml's build jobs and take their runners,
+  # The jobs below repeat the steps of release.yml's build jobs and take their runners,
   # containers and commands from `dist plan`, so they build what a release builds.
   plan:
     name: Plan
@@ -86,7 +86,7 @@ jobs:
           ${{ matrix.packages_install }}
       # The release signs the Windows build inside `dist build`, and this workflow has no signing
       # access. Without the table dist builds unsigned; --allow-dirty stops it rejecting
-      # v-release.yml, which no longer matches the edited config.
+      # release.yml, which no longer matches the edited config.
       - name: Turn off Windows signing
         if: ${{ runner.os == 'Windows' }}
         shell: bash

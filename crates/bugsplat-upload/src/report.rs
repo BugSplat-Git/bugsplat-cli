@@ -396,7 +396,25 @@ async fn json(response: reqwest::Result<Response>) -> Result<Value> {
     if status != 200 {
         return Err(Error::api(status, rejection(status, &body)));
     }
-    serde_json::from_str(&body).map_err(|_| Error::api(status, not_json(status, &body)))
+    let json: Value =
+        serde_json::from_str(&body).map_err(|_| Error::api(status, not_json(status, &body)))?;
+    match refusal(&json) {
+        Some(refusal) => Err(Error::api(status, refusal)),
+        None => Ok(json),
+    }
+}
+
+/// BugSplat's answers carry a `status`, and a 200 whose status is not "success" is a refusal.
+fn refusal(json: &Value) -> Option<String> {
+    let status = json.get("status")?.as_str()?;
+    if status.eq_ignore_ascii_case("success") {
+        return None;
+    }
+    let message = json.get("message").and_then(Value::as_str).and_then(line);
+    Some(match message {
+        Some(message) => format!("{FAILED}: {message}"),
+        None => format!("{FAILED}: the server answered status 200 with \"{status}\""),
+    })
 }
 
 fn not_json(status: u16, body: &str) -> String {
@@ -434,15 +452,18 @@ fn plain_text(body: &str) -> Option<String> {
 }
 
 fn rejection(status: u16, body: &str) -> String {
+    const WAIT: &str = "BugSplat limits how fast reports arrive for one application version and from one address; wait, then try again.";
     match (status, server_message(body)) {
-        (429, _) => format!(
-            "{FAILED}: too many requests (status 429). BugSplat limits how fast reports arrive from one address; wait, then try again."
-        ),
+        (429, Some(message)) => {
+            let message = message.trim_end_matches('.');
+            format!("{FAILED}: too many requests (status 429): {message}. {WAIT}")
+        }
+        (429, None) => format!("{FAILED}: too many requests (status 429). {WAIT}"),
         (_, Some(message)) => format!("{FAILED}: {message} (status {status})"),
-        // A 400 with no body is how the server turns down a database it doesn't have and a
-        // version that takes no more reports.
+        // The feedback and stack trace endpoints answer 400 with no body for every report
+        // they turn down, one that arrives too fast included.
         (400, None) => format!(
-            "{FAILED} (status 400). Check the database name, and that this application version is not retired or over the database's limits."
+            "{FAILED} (status 400), and gave no reason. Check the database name, and that this application version is not retired or over the database's limits. If you are posting many reports, they may be arriving too fast: wait a minute, then try again."
         ),
         (_, None) => format!("{FAILED}: status {status}"),
     }
@@ -450,11 +471,14 @@ fn rejection(status: u16, body: &str) -> String {
 
 /// The `message` of a JSON error, or a short plain-text body. Never a page of HTML.
 fn server_message(body: &str) -> Option<String> {
-    let text = match serde_json::from_str::<Value>(body) {
-        Ok(json) => json.get("message")?.as_str()?.to_string(),
-        Err(_) if body.contains('<') => return None,
-        Err(_) => body.to_string(),
-    };
+    match serde_json::from_str::<Value>(body) {
+        Ok(json) => line(json.get("message")?.as_str()?),
+        Err(_) if body.contains('<') => None,
+        Err(_) => line(body),
+    }
+}
+
+fn line(text: &str) -> Option<String> {
     let text: String = text
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -663,7 +687,15 @@ mod tests {
             "BugSplat did not take the report: Missing title POST param (status 400)"
         );
         assert!(rejection(400, "").contains("Check the database name"));
-        assert!(rejection(429, r#"{"message":"x"}"#).contains("too many requests"));
+        assert!(rejection(400, "").contains("arriving too fast"));
+        assert_eq!(
+            rejection(
+                429,
+                r#"{"message":"Crash rejected: IP flood rule fred-a-1-203.0.113.9"}"#
+            ),
+            "BugSplat did not take the report: too many requests (status 429): Crash rejected: IP flood rule fred-a-1-203.0.113.9. BugSplat limits how fast reports arrive for one application version and from one address; wait, then try again."
+        );
+        assert!(rejection(429, "").contains("too many requests (status 429). BugSplat limits"));
         assert_eq!(
             rejection(502, "<html>Bad Gateway</html>"),
             "BugSplat did not take the report: status 502"
@@ -672,6 +704,25 @@ mod tests {
             rejection(400, "line one\r\n\x1b[31mline two"),
             "BugSplat did not take the report: line one [31mline two (status 400)"
         );
+    }
+
+    #[test]
+    fn a_200_whose_status_is_not_success_is_a_refusal() {
+        use serde_json::json;
+
+        assert_eq!(
+            refusal(&json!({ "status": "failure", "message": "database not found" })).unwrap(),
+            "BugSplat did not take the report: database not found"
+        );
+        assert_eq!(
+            refusal(&json!({ "status": "fail", "crash_id": 7 })).unwrap(),
+            "BugSplat did not take the report: the server answered status 200 with \"fail\""
+        );
+        assert_eq!(
+            refusal(&json!({ "status": "success", "crash_id": 7 })),
+            None
+        );
+        assert_eq!(refusal(&json!({ "crashId": 7 })), None);
     }
 
     #[test]

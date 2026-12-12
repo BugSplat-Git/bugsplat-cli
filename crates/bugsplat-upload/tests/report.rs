@@ -351,6 +351,52 @@ async fn a_rejected_report_is_an_error_with_the_servers_reason() {
 }
 
 #[tokio::test]
+async fn a_200_that_says_it_failed_is_an_error_with_the_servers_reason() {
+    let server = MockServer::start().await;
+    accepts(
+        &server,
+        "/post/feedback/",
+        json!({ "status": "fail", "message": "Could not queue the report" }),
+    )
+    .await;
+    let client = client(&server);
+    let report = report(Content::Feedback {
+        group: "Friction".to_string(),
+    });
+
+    let error = client.send(&client.request(&report)).await.unwrap_err();
+
+    assert!(
+        error.to_string().contains("Could not queue the report"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn an_upload_url_answer_that_says_it_failed_stops_the_upload() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/getCrashUploadUrl"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "failure",
+            "message": "database not found"
+        })))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let report = report(Content::CrashFile {
+        kind: CrashFileType::Windows,
+        file: file(dir.path(), "crash.dmp", b"MDMP"),
+    });
+    let client = client(&server);
+
+    let error = client.send(&client.request(&report)).await.unwrap_err();
+
+    assert!(error.to_string().contains("database not found"), "{error}");
+    assert_eq!(requests(&server).await.len(), 1);
+}
+
+#[tokio::test]
 async fn a_success_without_a_report_id_is_an_error() {
     let server = MockServer::start().await;
     accepts(&server, "/post/feedback/", json!({ "status": "success" })).await;

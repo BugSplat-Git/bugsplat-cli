@@ -164,6 +164,8 @@ The certificate can be the one `bugsplat-apple` signs with. That repository keep
 
 `github-build-setup` adds the step in `.github/release-build-setup.yml` to the release build. The step sets `CODESIGN_OPTIONS=runtime`, which makes dist sign with the hardened runtime. Apple's notary service rejects a binary without it.
 
+dist's workflow template gives the three secrets to every build job, the Linux ones in third-party containers included, and has no setting to limit them. A second step in `.github/release-build-setup.yml` sets them to empty on every runner that is not macOS, before dist, cargo and the crates' build scripts run; dist reads them only on a macOS host. The steps before it (checkout, the Windows long-path setting, the Rust install check) still see them. On the macOS builds the crates' build scripts see them too, because dist signs in the same job that compiles.
+
 With signing on, dist runs `codesign` on each macOS binary during the release build, before it archives the binary and writes its checksum. The "Build release artifacts" workflow never receives the secrets, so its macOS binaries stay unsigned. To see a signed build before the real release, push a prerelease tag (step 3 of the checklist).
 
 ### When the secrets are missing

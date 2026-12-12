@@ -134,6 +134,15 @@ jobs:
       - name: "Sign macOS binaries with the hardened runtime"
         if: "${{ runner.os == 'macOS' }}"
         run: "echo \"CODESIGN_OPTIONS=runtime\" >> \"$GITHUB_ENV\""
+      - name: "Keep the macOS signing secrets out of the other builds"
+        if: "${{ runner.os != 'macOS' }}"
+        run: |
+          {
+            echo "CODESIGN_CERTIFICATE="
+            echo "CODESIGN_CERTIFICATE_PASSWORD="
+            echo "CODESIGN_IDENTITY="
+          } >> "$GITHUB_ENV"
+        shell: "bash"
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest

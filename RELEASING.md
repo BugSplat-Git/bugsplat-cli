@@ -1,6 +1,6 @@
 # Releasing the BugSplat CLI
 
-The first release was v0.1.0, and `@bugsplat/cli` is on npm. v0.2.0 is the first release with a signed Windows executable. This page lists what a release does, what had to be in place before the first one, and the steps for each release.
+The first release was v0.1.0, and `@bugsplat/cli` is on npm. v0.2.0 is the first release with a signed Windows executable, and v0.3.0 the first with signed macOS binaries. This page lists what a release does, what had to be in place before the first one, and the steps for each release.
 
 Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`, which dist generates. That workflow is the only thing in the repository that creates a GitHub Release or publishes a package.
 

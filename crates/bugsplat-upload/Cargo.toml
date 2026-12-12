@@ -1,6 +1,6 @@
 [package]
 name = "bugsplat-upload"
-description = "Upload symbol files to BugSplat"
+description = "Upload symbol files and post reports to BugSplat"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

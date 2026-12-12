@@ -49,6 +49,8 @@ The table lists the commands in the first release.
 | `bugsplat groups list`, `groups get <id>`, `groups set-status <id> <status>` | List crash groups, show one, or change its status |
 | `bugsplat versions list` | List application versions |
 | `bugsplat defects create`, `link`, `unlink` | File a crash group as a defect in your issue tracker, link it to a defect that already exists, or remove the link |
+| `bugsplat reports upload <file>` | Post a crash file to a database, or with `--stack-trace` an error from a stack trace in text |
+| `bugsplat feedback create` | Post a User Feedback report to a database |
 | `bugsplat tool list`, `tool call <name>` | List the tools of BugSplat's MCP server, or call one by name |
 | `bugsplat symbols list` | List the symbol files uploaded to a database |
 | `bugsplat symbols info <file>...` | Print each file's debug id, module name, and type |
@@ -99,6 +101,24 @@ This GitHub Actions step uploads the Windows symbols of a build. It assumes an e
     BUGSPLAT_CLIENT_SECRET: ${{ secrets.BUGSPLAT_CLIENT_SECRET }}
   run: bugsplat symbols upload -a MyApp -v 1.0.0 -d build/Release -f "**/*.{pdb,exe,dll}"
 ```
+
+## Post reports
+
+Two commands post a report to a database from a script, a CI job or a coding agent. Neither needs a sign-in, and both take the database from `--database` or `BUGSPLAT_DATABASE`. A report holds only what the flags pass: the CLI adds no user, email, host name or environment variable.
+
+`bugsplat feedback create` posts a User Feedback report: a title, with an optional description, user, email, attributes and attached files.
+
+```bash
+bugsplat feedback create -a my-agent -v 1.4.0 --title "Cache key changes on every run" --attach build.log
+```
+
+`bugsplat reports upload` posts a crash file, a minidump, for an application and version. With `--stack-trace <file>` and `--type javascript`, it posts an error from the text of a JavaScript stack trace.
+
+```bash
+bugsplat reports upload crash.dmp -a MyApp -v 2.1.0
+```
+
+Each command prints the new report's id and its link in the web app, and `--json` prints the same as JSON. `--dry-run` prints what would be sent, including each file and its size, and sends nothing. `--help` on either command describes every flag.
 
 ## Coming from symbol-upload
 

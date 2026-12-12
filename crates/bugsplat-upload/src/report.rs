@@ -1,0 +1,592 @@
+//! Post a report to a BugSplat database: User Feedback, a crash file, or an error from a
+//! stack trace. https://github.com/BugSplat-Git/bugsplat-cli/issues/52
+//!
+//! BugSplat takes reports without credentials, as it does from its SDKs, so nothing here
+//! reads a session or sends a token.
+
+use std::path::{Path, PathBuf};
+
+use bugsplat_core::{Config, DEFAULT_API_URL, Error, Result};
+use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, HOST};
+use reqwest::multipart::{Form, Part};
+use reqwest::{Body, RequestBuilder, Response, Url};
+use serde_json::{Map, Value};
+use tokio::io::AsyncReadExt;
+use tokio_util::io::ReaderStream;
+
+use crate::client::transfer_timeout;
+use crate::compress;
+
+const WEB_APP_URL: &str = "https://app.bugsplat.com";
+
+/// A file sent with a report, stored under `name`. The path stays on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportFile {
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrashFileType {
+    Windows,
+    Crashpad,
+    DotNet,
+}
+
+impl CrashFileType {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Windows => "windows",
+            Self::Crashpad => "crashpad",
+            Self::DotNet => "dotnet",
+        }
+    }
+
+    /// The names and ids `@bugsplat/js-api-client` sends.
+    fn server_type(self) -> (&'static str, u32) {
+        match self {
+            Self::Windows => ("Windows.Native", 1),
+            Self::Crashpad => ("Crashpad", 5),
+            Self::DotNet => ("Windows.NET", 8),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    Feedback {
+        title: String,
+    },
+    /// The text of a JavaScript `Error`'s `stack`.
+    JavaScriptStackTrace {
+        text: String,
+    },
+    CrashFile {
+        kind: CrashFileType,
+        file: ReportFile,
+    },
+}
+
+impl Content {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Feedback { .. } => "feedback",
+            Self::JavaScriptStackTrace { .. } => "javascript",
+            Self::CrashFile { kind, .. } => kind.name(),
+        }
+    }
+}
+
+/// Everything a report holds. Nothing else is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub application: String,
+    pub version: String,
+    pub description: Option<String>,
+    pub user: Option<String>,
+    pub email: Option<String>,
+    pub key: Option<String>,
+    pub attributes: Vec<(String, String)>,
+    pub attachments: Vec<ReportFile>,
+    pub content: Content,
+}
+
+/// The request that files a report, as it is sent, so a dry run can print it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub url: Url,
+    pub fields: Vec<(&'static str, String)>,
+    pub files: Vec<ReportFile>,
+    /// For a crash file: where to ask for a storage URL. The files go there as one zip
+    /// archive before the request is sent. Otherwise the files are parts of the form.
+    storage: Option<Url>,
+}
+
+impl Request {
+    pub fn zipped(&self) -> bool {
+        self.storage.is_some()
+    }
+}
+
+/// Posts reports to one database.
+#[derive(Debug, Clone)]
+pub struct ReportClient {
+    http: reqwest::Client,
+    database: String,
+    base: Url,
+    /// Set when the API URL is overridden: BugSplat reads the database of a crash from
+    /// the host name, which another server's URL does not carry.
+    host: Option<String>,
+    web_app: Url,
+}
+
+impl ReportClient {
+    pub fn new(http: reqwest::Client, config: &Config, database: &str) -> Result<Self> {
+        // The name becomes a host name, so anything else could send the report elsewhere.
+        if database.is_empty()
+            || !database
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        {
+            return Err(Error::Usage(
+                "Invalid database: a database name has only letters, numbers, dashes and underscores."
+                    .to_string(),
+            ));
+        }
+        let host = format!("{}.bugsplat.com", database.to_ascii_lowercase());
+        let production = Url::parse(DEFAULT_API_URL).expect("the default API URL is a URL");
+        let (base, host, web_app) = if config.api_url == production {
+            let base = Url::parse(&format!("https://{host}"))
+                .map_err(|_| Error::Usage("Invalid database name.".to_string()))?;
+            let web_app = Url::parse(WEB_APP_URL).expect("the web app URL is a URL");
+            (base, None, web_app)
+        } else {
+            (config.api_url.clone(), Some(host), config.api_url.clone())
+        };
+        Ok(Self {
+            http,
+            database: database.to_string(),
+            base,
+            host,
+            web_app,
+        })
+    }
+
+    /// The report's page in the web app.
+    pub fn report_url(&self, id: u64) -> Url {
+        let mut url = join(&self.web_app, "v2/crash");
+        url.query_pairs_mut()
+            .append_pair("database", &self.database)
+            .append_pair("id", &id.to_string());
+        url
+    }
+
+    pub fn request(&self, report: &Report) -> Request {
+        let mut fields = vec![
+            ("database", self.database.clone()),
+            ("appName", report.application.clone()),
+            ("appVersion", report.version.clone()),
+        ];
+        let (path, storage) = match &report.content {
+            Content::Feedback { title } => {
+                fields.push(("title", title.clone()));
+                ("post/feedback/", None)
+            }
+            Content::JavaScriptStackTrace { .. } => ("post/js/", None),
+            Content::CrashFile { kind, .. } => {
+                let (name, id) = kind.server_type();
+                fields.push(("crashType", name.to_string()));
+                fields.push(("crashTypeId", id.to_string()));
+                (
+                    "api/commitS3CrashUpload",
+                    Some(join(&self.base, "api/getCrashUploadUrl")),
+                )
+            }
+        };
+        let optional = [
+            ("description", &report.description),
+            ("user", &report.user),
+            ("email", &report.email),
+            ("appKey", &report.key),
+        ];
+        for (name, value) in optional {
+            if let Some(value) = value {
+                fields.push((name, value.clone()));
+            }
+        }
+        if !report.attributes.is_empty() {
+            let attributes: Map<String, Value> = report
+                .attributes
+                .iter()
+                .map(|(name, value)| (name.clone(), Value::String(value.clone())))
+                .collect();
+            fields.push(("attributes", Value::Object(attributes).to_string()));
+        }
+        let mut files = Vec::new();
+        match &report.content {
+            Content::JavaScriptStackTrace { text } => fields.push(("callstack", text.clone())),
+            Content::CrashFile { file, .. } => files.push(file.clone()),
+            Content::Feedback { .. } => {}
+        }
+        files.extend(report.attachments.iter().cloned());
+        Request {
+            url: join(&self.base, path),
+            fields,
+            files,
+            storage,
+        }
+    }
+
+    /// Returns the new report's id.
+    pub async fn send(&self, request: &Request) -> Result<u64> {
+        let Some(storage) = &request.storage else {
+            let mut form = text_form(&request.fields);
+            let mut size = 0;
+            for (index, file) in request.files.iter().enumerate() {
+                let part =
+                    Part::stream_with_length(file_body(&file.path, file.size).await?, file.size)
+                        .file_name(file.name.clone());
+                form = form.part(format!("attachment{}", index + 1), part);
+                size += file.size;
+            }
+            let response = self
+                .to_bugsplat(self.http.post(request.url.clone()))
+                .multipart(form)
+                .timeout(transfer_timeout(size))
+                .send()
+                .await;
+            return report_id(response, "crash_id").await;
+        };
+
+        let entries: Vec<(String, PathBuf)> = request
+            .files
+            .iter()
+            .map(|file| (file.name.clone(), file.path.clone()))
+            .collect();
+        let scratch = tempfile::Builder::new()
+            .prefix("bugsplat-report-")
+            .tempdir()?;
+        let scratch_path = scratch.path().to_path_buf();
+        let archive = tokio::task::spawn_blocking(move || {
+            let entries: Vec<(&str, &Path)> = entries
+                .iter()
+                .map(|(name, path)| (name.as_str(), path.as_path()))
+                .collect();
+            compress::zip_files(&entries, &scratch_path)
+        })
+        .await
+        .map_err(|error| Error::Other(format!("Could not zip the report: {error}")))??;
+
+        let target: Vec<(&str, &str)> = request
+            .fields
+            .iter()
+            .filter(|(name, _)| ["database", "appName", "appVersion"].contains(name))
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let response = self
+            .to_bugsplat(self.http.get(storage.clone()))
+            .query(&target)
+            .query(&[("crashPostSize", archive.size)])
+            .send()
+            .await;
+        let upload_url = json(response)
+            .await?
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|url| !url.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| Error::api(200, format!("{FAILED}: BugSplat returned no upload URL")))?;
+
+        // The upload URL carries a signature, so it stays out of every error message.
+        let response = self
+            .http
+            .put(&upload_url)
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .header(CONTENT_LENGTH, archive.size)
+            .timeout(transfer_timeout(archive.size))
+            .body(file_body(&archive.path, archive.size).await?)
+            .send()
+            .await
+            .map_err(|error| Error::Http(error.without_url()))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(Error::api(
+                status,
+                format!("{FAILED}: storage answered status {status}"),
+            ));
+        }
+
+        let form = text_form(&request.fields).text("s3Key", upload_url);
+        let response = self
+            .to_bugsplat(self.http.post(request.url.clone()))
+            .multipart(form)
+            .send()
+            .await;
+        report_id(response, "crashId").await
+    }
+
+    fn to_bugsplat(&self, request: RequestBuilder) -> RequestBuilder {
+        match &self.host {
+            Some(host) => request.header(HOST, host),
+            None => request,
+        }
+    }
+}
+
+fn join(base: &Url, path: &str) -> Url {
+    let base = base.as_str().trim_end_matches('/');
+    Url::parse(&format!("{base}/{path}")).expect("a URL joined with a path is a URL")
+}
+
+const FAILED: &str = "BugSplat did not take the report";
+
+fn text_form(fields: &[(&'static str, String)]) -> Form {
+    fields.iter().fold(Form::new(), |form, (name, value)| {
+        form.text(*name, value.clone())
+    })
+}
+
+/// Stops at `size`, the size the request was planned with, so a file that is still being
+/// written, such as a log, can't make the body longer than its declared length.
+async fn file_body(path: &Path, size: u64) -> Result<Body> {
+    let file = tokio::fs::File::open(path).await?;
+    Ok(Body::wrap_stream(ReaderStream::with_capacity(
+        file.take(size),
+        64 * 1024,
+    )))
+}
+
+async fn report_id(response: reqwest::Result<Response>, id_field: &str) -> Result<u64> {
+    let json = json(response).await?;
+    let id = match json.get(id_field) {
+        Some(Value::Number(id)) => id.as_u64(),
+        Some(Value::String(id)) => id.parse().ok(),
+        _ => None,
+    };
+    id.filter(|id| *id > 0)
+        .ok_or_else(|| Error::api(200, format!("{FAILED}: the response had no report id")))
+}
+
+async fn json(response: reqwest::Result<Response>) -> Result<Value> {
+    let response = response?;
+    let status = response.status().as_u16();
+    let body = response.text().await?;
+    if status != 200 {
+        return Err(Error::api(status, rejection(status, &body)));
+    }
+    serde_json::from_str(&body)
+        .map_err(|_| Error::api(status, format!("{FAILED}: the response was not JSON")))
+}
+
+fn rejection(status: u16, body: &str) -> String {
+    match (status, server_message(body)) {
+        (429, _) => format!(
+            "{FAILED}: too many requests (status 429). BugSplat limits how fast reports arrive from one address; wait, then try again."
+        ),
+        (_, Some(message)) => format!("{FAILED}: {message} (status {status})"),
+        // A 400 with no body is how the server turns down a database it doesn't have and a
+        // version that takes no more reports.
+        (400, None) => format!(
+            "{FAILED} (status 400). Check the database name, and that this application version is not retired or over the database's limits."
+        ),
+        (_, None) => format!("{FAILED}: status {status}"),
+    }
+}
+
+/// The `message` of a JSON error, or a short plain-text body. Never a page of HTML.
+fn server_message(body: &str) -> Option<String> {
+    let text = match serde_json::from_str::<Value>(body) {
+        Ok(json) => json.get("message")?.as_str()?.to_string(),
+        Err(_) if body.contains('<') => return None,
+        Err(_) => body.to_string(),
+    };
+    let text: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(300)
+        .collect();
+    (!text.is_empty()).then_some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn client(api_url: Option<&str>, database: &str) -> Result<ReportClient> {
+        ReportClient::new(
+            reqwest::Client::new(),
+            &Config::new(api_url).unwrap(),
+            database,
+        )
+    }
+
+    fn feedback() -> Report {
+        Report {
+            application: "my-agent".to_string(),
+            version: "1.4.0".to_string(),
+            description: None,
+            user: None,
+            email: None,
+            key: None,
+            attributes: Vec::new(),
+            attachments: Vec::new(),
+            content: Content::Feedback {
+                title: "Slow start".to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn reports_go_to_the_databases_own_host() {
+        let client = client(None, "Fred").unwrap();
+        let request = client.request(&feedback());
+        assert_eq!(
+            request.url.as_str(),
+            "https://fred.bugsplat.com/post/feedback/"
+        );
+        assert_eq!(client.host, None);
+        assert_eq!(
+            client.report_url(42).as_str(),
+            "https://app.bugsplat.com/v2/crash?database=Fred&id=42"
+        );
+    }
+
+    #[test]
+    fn an_api_url_override_takes_the_reports_and_names_the_database_in_the_host() {
+        let client = client(Some("http://localhost:8085"), "Fred").unwrap();
+        let request = client.request(&feedback());
+        assert_eq!(request.url.as_str(), "http://localhost:8085/post/feedback/");
+        assert_eq!(client.host.as_deref(), Some("fred.bugsplat.com"));
+        assert_eq!(
+            client.report_url(42).as_str(),
+            "http://localhost:8085/v2/crash?database=Fred&id=42"
+        );
+    }
+
+    #[test]
+    fn a_database_name_that_is_not_a_host_label_is_refused() {
+        for database in [
+            "",
+            "evil.example/",
+            "fred.evil.example",
+            "fred@evil",
+            "a b",
+            "fred#",
+        ] {
+            assert!(
+                matches!(client(None, database), Err(Error::Usage(_))),
+                "{database:?}"
+            );
+        }
+        for database in ["fred", "Fred-2", "my_db"] {
+            let client = client(None, database).unwrap();
+            let host = client.base.host_str().unwrap().to_string();
+            assert!(host.ends_with(".bugsplat.com"), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_report_holds_only_what_it_was_given() {
+        let client = client(None, "fred").unwrap();
+        let request = client.request(&feedback());
+        assert_eq!(
+            request.fields,
+            [
+                ("database", "fred".to_string()),
+                ("appName", "my-agent".to_string()),
+                ("appVersion", "1.4.0".to_string()),
+                ("title", "Slow start".to_string()),
+            ]
+        );
+        assert!(request.files.is_empty());
+        assert!(!request.zipped());
+    }
+
+    #[test]
+    fn optional_values_and_attributes_become_fields() {
+        let client = client(None, "fred").unwrap();
+        let report = Report {
+            description: Some("It takes a minute".to_string()),
+            user: Some("build-bot".to_string()),
+            email: Some("bot@example.com".to_string()),
+            key: Some("en-US".to_string()),
+            attributes: vec![
+                ("runner".to_string(), "linux \"arm64\"".to_string()),
+                ("attempt".to_string(), "2".to_string()),
+            ],
+            content: Content::JavaScriptStackTrace {
+                text: "Error: boom\n    at main (app.js:1:1)".to_string(),
+            },
+            ..feedback()
+        };
+        let request = client.request(&report);
+        assert_eq!(request.url.as_str(), "https://fred.bugsplat.com/post/js/");
+        let fields: Vec<_> = request
+            .fields
+            .iter()
+            .skip(3)
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                ("description", "It takes a minute"),
+                ("user", "build-bot"),
+                ("email", "bot@example.com"),
+                ("appKey", "en-US"),
+                (
+                    "attributes",
+                    r#"{"runner":"linux \"arm64\"","attempt":"2"}"#
+                ),
+                ("callstack", "Error: boom\n    at main (app.js:1:1)"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_crash_file_is_committed_with_its_type_and_sent_zipped() {
+        let client = client(None, "fred").unwrap();
+        let file = |name: &str| ReportFile {
+            name: name.to_string(),
+            path: PathBuf::from(name),
+            size: 1,
+        };
+        for (kind, name, id) in [
+            (CrashFileType::Windows, "Windows.Native", "1"),
+            (CrashFileType::Crashpad, "Crashpad", "5"),
+            (CrashFileType::DotNet, "Windows.NET", "8"),
+        ] {
+            let report = Report {
+                attachments: vec![file("app.log")],
+                content: Content::CrashFile {
+                    kind,
+                    file: file("crash.dmp"),
+                },
+                ..feedback()
+            };
+            let request = client.request(&report);
+            assert_eq!(
+                request.url.as_str(),
+                "https://fred.bugsplat.com/api/commitS3CrashUpload"
+            );
+            assert_eq!(
+                request.storage.as_ref().map(Url::as_str),
+                Some("https://fred.bugsplat.com/api/getCrashUploadUrl")
+            );
+            assert_eq!(request.fields[3], ("crashType", name.to_string()));
+            assert_eq!(request.fields[4], ("crashTypeId", id.to_string()));
+            let names: Vec<_> = request.files.iter().map(|f| f.name.as_str()).collect();
+            assert_eq!(names, ["crash.dmp", "app.log"]);
+            assert!(request.zipped());
+        }
+    }
+
+    #[test]
+    fn a_rejection_says_what_the_server_said() {
+        assert_eq!(
+            rejection(
+                400,
+                r#"{"message":"Crash rejected: retired appname/version fred-a-1"}"#
+            ),
+            "BugSplat did not take the report: Crash rejected: retired appname/version fred-a-1 (status 400)"
+        );
+        assert_eq!(
+            rejection(400, "Missing title POST param"),
+            "BugSplat did not take the report: Missing title POST param (status 400)"
+        );
+        assert!(rejection(400, "").contains("Check the database name"));
+        assert!(rejection(429, r#"{"message":"x"}"#).contains("too many requests"));
+        assert_eq!(
+            rejection(502, "<html>Bad Gateway</html>"),
+            "BugSplat did not take the report: status 502"
+        );
+        assert_eq!(
+            rejection(400, "line one\r\n\x1b[31mline two"),
+            "BugSplat did not take the report: line one [31mline two (status 400)"
+        );
+    }
+}

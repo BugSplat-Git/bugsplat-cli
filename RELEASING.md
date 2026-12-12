@@ -112,7 +112,7 @@ Each of these needs a person with access we do not give to automation.
 1. **Make the repository public.** The npm package and both install scripts download from GitHub Releases, which only works for a public repository.
 2. **Choose who publishes to npm.** That person needs permission to publish packages in the `@bugsplat` organization on npmjs.com. See "Publishing to npm".
 3. **Agree on the version.** `Cargo.toml` says `0.1.0`.
-4. **Sign the macOS binaries.** See "macOS signing and notarization". The certificate has to be a Developer ID Application certificate from our Apple Developer account, in three secrets of the `release` environment. Until they exist, every tagged release fails in the macOS builds before it publishes anything.
+4. **Sign the macOS binaries.** See "macOS signing and notarization". The certificate has to be a Developer ID Application certificate from our Apple Developer account, in three secrets of the `release` environment. They were added on 2026-12-12; without them, every tagged release fails in the macOS builds before it publishes anything.
 5. **Set up Windows signing.** See "Windows signing". Until it is set up, every tagged release fails before it publishes anything.
 
 ## Publishing to npm
@@ -199,7 +199,12 @@ codesign -d -r- bugsplat
 
 The second command has to print a requirement that contains `identifier bugsplat` and your team ID, with no `cdhash`.
 
-We have not signed a build, because we have no certificate. Everything in this section comes from dist 0.34.0's source and `dist generate`; the check script has only been run against unsigned and ad hoc signed builds.
+What has been checked so far (2026-12-12):
+
+- The three secrets are in the `release` environment, from a Developer ID Application certificate for BugSplat, LLC (TN6R4Q475K).
+- That `.p12`, imported into a temporary keychain on an Apple silicon Mac, signed a freshly linked arm64 binary with dist's command (`codesign --sign <identity> --options runtime --keychain <keychain>`), replacing the linker's ad hoc signature, and the check script accepted the result. "Build release artifacts" shows the script rejecting unsigned and ad hoc signed builds.
+
+Not checked yet: signing inside the release workflow with the secrets, a signed x86_64 binary, and whether macOS keeps the stored session without asking for the password when one signed version replaces another. A prerelease tag covers the first two; the third needs two signed releases.
 
 ### Notarization
 

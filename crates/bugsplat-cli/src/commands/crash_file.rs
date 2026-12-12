@@ -153,7 +153,7 @@ fn is_thread_header(line: &str) -> bool {
 /// UTF-8 or, with a byte order mark, UTF-16.
 fn xml_root(path: &Path) -> std::io::Result<Option<String>> {
     let mut start = Vec::new();
-    File::open(path)?.take(8192).read_to_end(&mut start)?;
+    File::open(path)?.take(64 * 1024).read_to_end(&mut start)?;
     Ok(root_element(&decode(&start)))
 }
 
@@ -175,17 +175,25 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
-/// Where a `<!DOCTYPE ...>` ends: at its first `>`, or when it has an internal subset in
-/// `[...]`, at the `>` after that.
+/// Where a `<!DOCTYPE ...>` ends: at the first `>` that is outside its quoted values, its
+/// comments and its internal subset in `[...]`.
 fn doctype_end(text: &str) -> Option<usize> {
-    let end = text.find('>')?;
-    match text[..end].find('[') {
-        Some(open) => {
-            let close = open + text[open..].find(']')?;
-            Some(close + text[close..].find('>')? + 1)
+    let bytes = text.as_bytes();
+    let mut in_subset = false;
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            quote @ (b'"' | b'\'') => at += 1 + text[at + 1..].find(char::from(quote))?,
+            b'<' if text[at..].starts_with("<!--") => at += text[at..].find("-->")? + 2,
+            b'<' if text[at..].starts_with("<?") => at += text[at..].find("?>")? + 1,
+            b'[' => in_subset = true,
+            b']' => in_subset = false,
+            b'>' if !in_subset => return Some(at + 1),
+            _ => {}
         }
-        None => Some(end + 1),
+        at += 1;
     }
+    None
 }
 
 fn root_element(text: &str) -> Option<String> {
@@ -258,7 +266,20 @@ mod tests {
                 "<!DOCTYPE report [\n  <!ELEMENT report ANY>\n]>\n<report>",
                 Some("report"),
             ),
+            (
+                "<!DOCTYPE report [<!ENTITY message \"unexpected ]>\">]><report><process/></report>",
+                Some("report"),
+            ),
+            (
+                "<!DOCTYPE report [<!-- it's > here --><?note ]> ?><!ENTITY a 'b>'>]>\n<report>",
+                Some("report"),
+            ),
+            (
+                "<!DOCTYPE report SYSTEM \"report>.dtd\"><report>",
+                Some("report"),
+            ),
             ("<!DOCTYPE report [ <!ELEMENT report ANY>", None),
+            ("<!DOCTYPE report [<!ENTITY a \"]><report>", None),
             ("<report/>", Some("report")),
             ("Error: boom", None),
             ("<?xml version=\"1.0\"", None),

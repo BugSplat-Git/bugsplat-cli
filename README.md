@@ -68,7 +68,7 @@ These options work with every command:
 | `--database`, `-b` | `BUGSPLAT_DATABASE` | The BugSplat database to use |
 | `--client-id` | `BUGSPLAT_CLIENT_ID`, `SYMBOL_UPLOAD_CLIENT_ID` | OAuth Client ID for the database, for CI |
 | `--client-secret` | `BUGSPLAT_CLIENT_SECRET`, `SYMBOL_UPLOAD_CLIENT_SECRET` | OAuth Client Secret for the database, for CI |
-| `--api-url` | `BUGSPLAT_API_URL`, `BUGSPLAT_HOST` | Base URL of the BugSplat API. Defaults to `https://api.bugsplat.com`. |
+| `--api-url` | `BUGSPLAT_API_URL`, `BUGSPLAT_HOST` | Base URL of the BugSplat API. Defaults to `https://api.bugsplat.com`. It has to use `https://`, except for `localhost`. |
 | `--json` | | Print JSON for scripts. The default output is plain text. For the commands that read crash data, `--json` asks the server's tool for `format: "json"` and prints the document it returns. |
 | `--quiet`, `-q` | | Print only results and errors, without progress or status messages |
 | `--verbose` | | Print more detail about what the command is doing |
@@ -88,6 +88,8 @@ Set the credentials as environment variables, or pass `--client-id` and `--clien
 | `BUGSPLAT_CLIENT_SECRET` | The Client Secret |
 
 When a Client ID and Client Secret are set, the CLI uses them and ignores any stored session.
+
+Prefer the environment variable to `--client-secret`. Other users and processes on the machine can read a program's command line while it runs, and a shell can keep it in its history.
 
 On Linux, `bugsplat` verifies HTTPS connections with the CA certificates installed on the system. A minimal container image, such as `node:22-slim`, has none, and commands fail with `No CA certificates were loaded from the system`. Install the image's `ca-certificates` package first.
 

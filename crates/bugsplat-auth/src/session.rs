@@ -145,9 +145,10 @@ impl Sessions {
     /// Deletes the session while holding the refresh lock, so a refresh that is in flight
     /// can't store a new session after sign-out has returned, and returns it: its refresh
     /// token is the newest one, since a refresh holds the lock until it has stored its own.
-    pub(crate) async fn sign_out(&self) -> Result<Option<Session>> {
+    /// The inner error is a session that could not be read; it is deleted all the same.
+    pub(crate) async fn sign_out(&self) -> Result<Result<Option<Session>>> {
         let _lock = self.lock().await?;
-        let session = self.load().await?;
+        let session = self.load().await;
         self.delete().await?;
         Ok(session)
     }

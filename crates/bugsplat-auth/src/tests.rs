@@ -15,6 +15,7 @@ use wiremock::matchers::{body_string_contains, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::session::{Session, Sessions, now};
+use crate::store::TokenStore;
 use crate::store::testing::MemoryStore;
 use crate::{
     AccessToken, Identity, Revocation, TokenSource, identify, jwt, login, oauth, resolve, sign_out,
@@ -958,7 +959,7 @@ async fn logout_during_a_refresh_leaves_no_session() {
     let (token, signed_out) = tokio::join!(fixture.access_token(None), sign_out);
 
     assert_eq!(token.unwrap().secret, "access-2");
-    signed_out.unwrap();
+    signed_out.unwrap().unwrap();
     assert!(fixture.stored().await.is_none());
 }
 
@@ -1081,6 +1082,108 @@ async fn logout_deletes_the_session_when_the_server_refuses_to_revoke() {
     assert!(reason.contains("temporarily_unavailable"), "{reason}");
     assert_hides_tokens(&revocation);
     assert!(fixture.stored().await.is_none());
+}
+
+#[tokio::test]
+async fn logout_does_not_repeat_what_the_server_says_about_the_token() {
+    let fixture = Fixture::new().await;
+    fixture.store("access-1", 3600).await;
+    fixture
+        .revoke_request("refresh-1")
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_token refresh-1",
+            "error_description": "Invalid token refresh-1",
+            "message": "refresh-1",
+        })))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+
+    let revocation = fixture.sign_out(LOGOUT_TIMEOUT).await.unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("status 400"), "{reason}");
+    assert_hides_tokens(&revocation);
+}
+
+#[tokio::test]
+async fn logout_counts_a_redirect_as_not_revoked() {
+    let fixture = Fixture::new().await;
+    fixture.store("access-1", 3600).await;
+    fixture
+        .revoke_request("refresh-1")
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", fixture.uri("/login")))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(path("/login"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&fixture.server)
+        .await;
+    let http = bugsplat_core::http_client_without_redirects(LOGOUT_TIMEOUT).unwrap();
+
+    let revocation = sign_out(
+        &fixture.config,
+        &http,
+        fixture.open_sessions(),
+        LOGOUT_TIMEOUT,
+    )
+    .await
+    .unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("status 302"), "{reason}");
+    assert!(fixture.stored().await.is_none());
+}
+
+#[tokio::test]
+async fn logout_deletes_a_session_it_cannot_read() {
+    let fixture = Fixture::new().await;
+    let store = Arc::new(crate::store::testing::UnreadableStore::default());
+    let sessions = Sessions {
+        api_url: crate::api_url(&fixture.config),
+        config_dir: fixture._dir.path().to_path_buf(),
+        store: store.clone(),
+    };
+    sessions
+        .save(Session {
+            access_token: "access-1".into(),
+            refresh_token: Some("refresh-1".into()),
+            expires_at: now() + 3600,
+            client_id: "client-1".into(),
+            token_endpoint: fixture.uri("/oauth/token"),
+            email: None,
+            revocation_endpoint: Some(fixture.uri("/oauth/revoke")),
+        })
+        .await
+        .unwrap();
+
+    let revocation = sign_out(
+        &fixture.config,
+        &fixture.http,
+        |_| Ok(sessions),
+        LOGOUT_TIMEOUT,
+    )
+    .await
+    .unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("could not be read"), "{reason}");
+    assert!(
+        store
+            .0
+            .load(&crate::api_url(&fixture.config))
+            .unwrap()
+            .is_none()
+    );
+    assert!(fixture.server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

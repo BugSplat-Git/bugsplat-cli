@@ -269,6 +269,24 @@ pub(crate) mod testing {
         }
     }
 
+    /// A session that is there but can't be read, as a file with mode 000.
+    #[derive(Default)]
+    pub(crate) struct UnreadableStore(pub(crate) MemoryStore);
+
+    impl TokenStore for UnreadableStore {
+        fn load(&self, _: &str) -> Result<Option<Session>> {
+            Err(Error::Other("permission denied".into()))
+        }
+
+        fn save(&self, api_url: &str, session: &Session) -> Result<()> {
+            self.0.save(api_url, session)
+        }
+
+        fn delete(&self, api_url: &str) -> Result<()> {
+            self.0.delete(api_url)
+        }
+    }
+
     /// A keychain that isn't there, as on a headless Linux machine.
     pub(crate) struct UnavailableStore;
 

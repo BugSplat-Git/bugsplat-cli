@@ -164,7 +164,7 @@ pub enum Revocation {
 /// Deletes the stored session for `config.api_url`, if there is one, then asks the server
 /// to end it. The session is deleted whatever the server answers.
 pub async fn logout(config: &Config) -> Result<Revocation> {
-    let http = bugsplat_core::http_client_with_timeout(REVOKE_TIMEOUT)?;
+    let http = bugsplat_core::http_client_without_redirects(REVOKE_TIMEOUT)?;
     sign_out(config, &http, Sessions::from_env, REVOKE_TIMEOUT).await
 }
 
@@ -174,8 +174,14 @@ async fn sign_out(
     sessions: impl FnOnce(&Config) -> Result<Sessions>,
     timeout: std::time::Duration,
 ) -> Result<Revocation> {
-    let Some(session) = sessions(config)?.sign_out().await? else {
-        return Ok(Revocation::NotNeeded);
+    let session = match sessions(config)?.sign_out().await? {
+        Ok(Some(session)) => session,
+        Ok(None) => return Ok(Revocation::NotNeeded),
+        Err(_) => {
+            return Ok(Revocation::Failed(
+                "the stored session could not be read".to_string(),
+            ));
+        }
     };
     let Some(refresh_token) = session.refresh_token.as_deref() else {
         return Ok(Revocation::NotNeeded);

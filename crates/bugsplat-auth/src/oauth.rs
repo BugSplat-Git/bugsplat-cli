@@ -312,6 +312,14 @@ pub(crate) async fn refresh(
     }
 }
 
+const REVOCATION_ERRORS: &[&str] = &[
+    "invalid_request",
+    "invalid_client",
+    "unsupported_token_type",
+    "server_error",
+    "temporarily_unavailable",
+];
+
 /// RFC 7009. The server answers 200 for a token it doesn't know, so success only means
 /// the token is no longer accepted.
 pub(crate) async fn revoke(
@@ -333,10 +341,20 @@ pub(crate) async fn revoke(
     if status.is_success() {
         return Ok(());
     }
-    let detail = ErrorBody::read(response).await.describe(status);
+    // Only the status and a standard error code: the server's own text may quote the token.
+    let code = ErrorBody::read(response)
+        .await
+        .error
+        .filter(|code| REVOCATION_ERRORS.contains(&code.as_str()));
     Err(Error::api(
         status.as_u16(),
-        format!("{revocation_endpoint} answered: {detail}"),
+        match code {
+            Some(code) => format!(
+                "{revocation_endpoint} answered status {} ({code})",
+                status.as_u16()
+            ),
+            None => format!("{revocation_endpoint} answered status {}", status.as_u16()),
+        },
     ))
 }
 

@@ -44,7 +44,7 @@ The table lists the commands in the first release.
 | Command | What it does |
 | --- | --- |
 | `bugsplat login`, `logout`, `whoami` | Sign in through your browser, sign out, and show who is signed in |
-| `bugsplat databases list` | List the databases you can open |
+| `bugsplat databases list`, `databases create <name>` | List the databases you can open, or create one. `--from <database>` copies settings from an existing database, and the new one joins its company. BugSplat may adjust the name, and the CLI prints the name it used |
 | `bugsplat reports list`, `reports get <id>`, `reports reprocess <id>` | List crash reports, show one, or ask BugSplat to process one again |
 | `bugsplat groups list`, `groups get <id>`, `groups set-status <id> <status>` | List crash groups, show one, or change its status |
 | `bugsplat versions list` | List application versions |

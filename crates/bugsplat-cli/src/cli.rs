@@ -96,7 +96,7 @@ pub enum Command {
     Logout(auth::LogoutArgs),
     /// Show who is signed in
     Whoami(auth::WhoamiArgs),
-    /// List the databases you can open
+    /// List and create databases
     #[command(subcommand)]
     Databases(databases::DatabasesCommand),
     /// List, read and upload crash reports

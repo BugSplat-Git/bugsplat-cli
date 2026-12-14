@@ -1329,3 +1329,67 @@ fn identity_serializes_for_json_output() {
         })
     );
 }
+
+#[tokio::test]
+async fn logout_deletes_a_session_it_cannot_decode() {
+    let fixture = Fixture::new().await;
+    let file = crate::store::FileStore::new(fixture._dir.path());
+    let api_url = crate::api_url(&fixture.config);
+    let stored = file.path(&api_url);
+    crate::store::create_private_dir(stored.parent().unwrap()).unwrap();
+    std::fs::write(&stored, b"{not json").unwrap();
+    let sessions = Sessions {
+        api_url,
+        config_dir: fixture._dir.path().to_path_buf(),
+        store: Arc::new(file),
+    };
+
+    let revocation = sign_out(
+        &fixture.config,
+        &fixture.http,
+        |_| Ok(sessions),
+        LOGOUT_TIMEOUT,
+    )
+    .await
+    .unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("could not be read"), "{reason}");
+    assert!(!stored.exists());
+    assert!(fixture.server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn logout_over_https_does_not_send_the_token_to_an_http_address() {
+    let fixture = Fixture::new().await;
+    let config = Config::new(Some("https://api.example.com")).unwrap();
+    let sessions = Sessions {
+        api_url: crate::api_url(&config),
+        config_dir: fixture._dir.path().to_path_buf(),
+        store: Arc::new(MemoryStore::default()),
+    };
+    sessions
+        .save(Session {
+            access_token: "access-1".into(),
+            refresh_token: Some("refresh-1".into()),
+            expires_at: now() + 3600,
+            client_id: "client-1".into(),
+            token_endpoint: "https://api.example.com/oauth/token".into(),
+            email: None,
+            revocation_endpoint: Some(fixture.uri("/oauth/revoke")),
+        })
+        .await
+        .unwrap();
+
+    let revocation = sign_out(&config, &fixture.http, |_| Ok(sessions), LOGOUT_TIMEOUT)
+        .await
+        .unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("not HTTPS"), "{reason}");
+    assert!(fixture.server.received_requests().await.unwrap().is_empty());
+}

@@ -17,7 +17,16 @@ pub const TOKEN_STORE_ENV: &str = "BUGSPLAT_TOKEN_STORE";
 const KEYCHAIN_SERVICE: &str = "bugsplat-cli";
 
 pub(crate) trait TokenStore: Send + Sync {
-    fn load(&self, api_url: &str) -> Result<Option<Session>>;
+    /// As [`Self::load_strict`], with a session that can't be decoded treated as none, so
+    /// `login` can replace it.
+    fn load(&self, api_url: &str) -> Result<Option<Session>> {
+        match self.load_strict(api_url) {
+            Err(Error::Json(_)) => Ok(None),
+            loaded => loaded,
+        }
+    }
+    /// `Error::Json` for a session that is there but can't be decoded.
+    fn load_strict(&self, api_url: &str) -> Result<Option<Session>>;
     fn save(&self, api_url: &str, session: &Session) -> Result<()>;
     fn delete(&self, api_url: &str) -> Result<()>;
 }
@@ -127,10 +136,9 @@ impl FileStore {
 }
 
 impl TokenStore for FileStore {
-    fn load(&self, api_url: &str) -> Result<Option<Session>> {
+    fn load_strict(&self, api_url: &str) -> Result<Option<Session>> {
         match fs::read(self.path(api_url)) {
-            // A session that can't be read is treated as none, so `login` can replace it.
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err.into()),
         }
@@ -171,9 +179,9 @@ fn keychain_error(err: keyring::Error) -> Error {
 }
 
 impl TokenStore for KeychainStore {
-    fn load(&self, api_url: &str) -> Result<Option<Session>> {
+    fn load_strict(&self, api_url: &str) -> Result<Option<Session>> {
         match Self::entry(api_url)?.get_secret() {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(err) => Err(keychain_error(err)),
         }
@@ -204,11 +212,14 @@ pub(crate) struct FallbackStore {
 }
 
 impl TokenStore for FallbackStore {
-    fn load(&self, api_url: &str) -> Result<Option<Session>> {
-        if let Some(session) = self.file.load(api_url)? {
+    fn load_strict(&self, api_url: &str) -> Result<Option<Session>> {
+        if let Some(session) = self.file.load_strict(api_url)? {
             return Ok(Some(session));
         }
-        Ok(self.primary.load(api_url).unwrap_or(None))
+        match self.primary.load_strict(api_url) {
+            Err(Error::Json(err)) => Err(Error::Json(err)),
+            loaded => Ok(loaded.unwrap_or(None)),
+        }
     }
 
     fn save(&self, api_url: &str, session: &Session) -> Result<()> {
@@ -251,7 +262,7 @@ pub(crate) mod testing {
     }
 
     impl TokenStore for MemoryStore {
-        fn load(&self, api_url: &str) -> Result<Option<Session>> {
+        fn load_strict(&self, api_url: &str) -> Result<Option<Session>> {
             Ok(self.sessions.lock().unwrap().get(api_url).cloned())
         }
 
@@ -274,7 +285,7 @@ pub(crate) mod testing {
     pub(crate) struct UnreadableStore(pub(crate) MemoryStore);
 
     impl TokenStore for UnreadableStore {
-        fn load(&self, _: &str) -> Result<Option<Session>> {
+        fn load_strict(&self, _: &str) -> Result<Option<Session>> {
             Err(Error::Other("permission denied".into()))
         }
 
@@ -291,7 +302,7 @@ pub(crate) mod testing {
     pub(crate) struct UnavailableStore;
 
     impl TokenStore for UnavailableStore {
-        fn load(&self, _: &str) -> Result<Option<Session>> {
+        fn load_strict(&self, _: &str) -> Result<Option<Session>> {
             Err(Error::Other("no keychain".into()))
         }
 

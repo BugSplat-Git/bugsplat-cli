@@ -211,6 +211,12 @@ async fn revoke(
                 Error::Other("the server does not offer a way to end a session".to_string())
             })?,
     };
+    // Sign-in over HTTPS must not end with the refresh token sent in the clear.
+    if config.api_url.scheme() == "https" && !endpoint.starts_with("https://") {
+        return Err(Error::Other(
+            "the server's sign-out address is not HTTPS".to_string(),
+        ));
+    }
     oauth::revoke(http, &endpoint, &session.client_id, refresh_token).await
 }
 

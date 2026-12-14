@@ -125,6 +125,11 @@ impl Sessions {
         blocking(move || store.load(&api_url)).await
     }
 
+    async fn load_strict(&self) -> Result<Option<Session>> {
+        let (store, api_url) = (self.store.clone(), self.api_url.clone());
+        blocking(move || store.load_strict(&api_url)).await
+    }
+
     pub(crate) async fn save(&self, session: Session) -> Result<()> {
         let (store, api_url) = (self.store.clone(), self.api_url.clone());
         blocking(move || store.save(&api_url, &session)).await
@@ -145,10 +150,11 @@ impl Sessions {
     /// Deletes the session while holding the refresh lock, so a refresh that is in flight
     /// can't store a new session after sign-out has returned, and returns it: its refresh
     /// token is the newest one, since a refresh holds the lock until it has stored its own.
-    /// The inner error is a session that could not be read; it is deleted all the same.
+    /// The inner error is a session that could not be read or decoded; it is deleted all
+    /// the same.
     pub(crate) async fn sign_out(&self) -> Result<Result<Option<Session>>> {
         let _lock = self.lock().await?;
-        let session = self.load().await;
+        let session = self.load_strict().await;
         self.delete().await?;
         Ok(session)
     }

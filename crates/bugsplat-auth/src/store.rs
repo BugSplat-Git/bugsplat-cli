@@ -212,13 +212,24 @@ pub(crate) struct FallbackStore {
 }
 
 impl TokenStore for FallbackStore {
+    fn load(&self, api_url: &str) -> Result<Option<Session>> {
+        if let Some(session) = self.file.load(api_url)? {
+            return Ok(Some(session));
+        }
+        Ok(self.primary.load(api_url).unwrap_or(None))
+    }
+
+    // A keychain that can't be read looks the same as no keychain at all, which is the
+    // machine this store is for, so only a session that can't be decoded is reported.
     fn load_strict(&self, api_url: &str) -> Result<Option<Session>> {
-        if let Some(session) = self.file.load_strict(api_url)? {
+        let file = self.file.load_strict(api_url);
+        if let Ok(Some(session)) = file {
             return Ok(Some(session));
         }
         match self.primary.load_strict(api_url) {
+            Ok(Some(session)) => Ok(Some(session)),
             Err(Error::Json(err)) => Err(Error::Json(err)),
-            loaded => Ok(loaded.unwrap_or(None)),
+            _ => file,
         }
     }
 
@@ -456,6 +467,44 @@ mod tests {
 
         store.delete(API).unwrap();
         assert!(store.load(API).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_corrupt_file_does_not_hide_the_keychain_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = FileStore::new(dir.path());
+        create_private_dir(file.path(API).parent().unwrap()).unwrap();
+        fs::write(file.path(API), b"{not json").unwrap();
+        let keychain = MemoryStore::default();
+        keychain.save(API, &session("from the keychain")).unwrap();
+        let store = FallbackStore {
+            primary: Box::new(keychain),
+            file: FileStore::new(dir.path()),
+            quiet: true,
+        };
+
+        assert_eq!(
+            store.load(API).unwrap().unwrap().access_token,
+            "from the keychain"
+        );
+        assert_eq!(
+            store.load_strict(API).unwrap().unwrap().access_token,
+            "from the keychain"
+        );
+        store.primary.delete(API).unwrap();
+        assert!(store.load(API).unwrap().is_none());
+        assert!(matches!(store.load_strict(API), Err(Error::Json(_))));
+    }
+
+    #[test]
+    fn without_a_keychain_strict_load_reports_only_what_it_can_not_decode() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FallbackStore {
+            primary: Box::new(UnavailableStore),
+            file: FileStore::new(dir.path()),
+            quiet: true,
+        };
+        assert!(store.load_strict(API).unwrap().is_none());
     }
 
     #[test]

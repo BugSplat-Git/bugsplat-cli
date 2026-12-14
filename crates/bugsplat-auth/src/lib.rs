@@ -94,6 +94,12 @@ pub async fn access_token(config: &Config) -> Result<AccessToken> {
     resolve(config, &http, env_token(), Sessions::from_env).await
 }
 
+/// Whether [`access_token`] would exchange a Client ID and Client Secret, without
+/// exchanging them.
+pub fn uses_client_credentials(config: &Config) -> Result<bool> {
+    Ok(env_token().is_none() && ClientCredentials::from_config(config)?.is_some())
+}
+
 // The stored session is opened last and only if needed: CI with a token or client
 // credentials may have no config directory or keychain at all.
 async fn resolve(

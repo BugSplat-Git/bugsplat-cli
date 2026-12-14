@@ -1,6 +1,5 @@
 //! `databases create`: `POST /api/databases.php`.
 
-use bugsplat_auth::TokenSource;
 use bugsplat_core::Error;
 use clap::Args as ClapArgs;
 use serde_json::Value;
@@ -34,8 +33,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
         .filter(|from| !from.trim().is_empty())
         .or_else(|| ctx.config.database.clone());
 
-    let token = bugsplat_auth::access_token(&ctx.config).await?;
-    if token.source == TokenSource::ClientCredentials {
+    if bugsplat_auth::uses_client_credentials(&ctx.config)? {
         return Err(Error::Usage(
             "A Client ID and Client Secret can't create databases. Sign in with `bugsplat login` \
              and run the command without --client-id and --client-secret."
@@ -43,6 +41,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
         )
         .into());
     }
+    let token = bugsplat_auth::access_token(&ctx.config).await?;
 
     let mut form = vec![("database", name)];
     if let Some(from) = &from {
@@ -74,14 +73,13 @@ fn read(status: u16, body: &str, name: &str) -> bugsplat_core::Result<Value> {
     let json: Option<Value> = serde_json::from_str(body).ok();
     let detail = json.as_ref().and_then(server_message);
     let what = format!("Error creating database {name}");
+    if status == 401 {
+        return Err(Error::NotSignedIn);
+    }
     if status != 200 {
-        let message = match (status, detail) {
-            (401, detail) => format!(
-                "{what}: BugSplat did not accept the credentials (status 401). Sign in again with `bugsplat login`{}",
-                detail.map(|d| format!(": {d}")).unwrap_or_default()
-            ),
-            (_, Some(detail)) => format!("{what}: {detail}"),
-            (_, None) => format!("{what}: status {status}"),
+        let message = match detail {
+            Some(detail) => format!("{what}: {detail}"),
+            None => format!("{what}: status {status}"),
         };
         return Err(Error::api(status, message));
     }

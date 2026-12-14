@@ -170,11 +170,7 @@ async fn client_credentials_cannot_create_databases() {
     let server = server(200, json!({ "status": "success", "database": "barney" })).await;
     Mock::given(method("POST"))
         .and(path("/oauth2/authorize"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "token_type": "Bearer",
-            "expires_in": 86400,
-            "access_token": TOKEN,
-        })))
+        .respond_with(ResponseTemplate::new(401))
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
@@ -193,12 +189,19 @@ async fn client_credentials_cannot_create_databases() {
         !err.contains("cli-test-secret") && !err.contains(TOKEN),
         "{err}"
     );
-    let requests = requests(&server).await;
-    assert!(
-        requests
-            .iter()
-            .all(|request| request.url.path() != "/api/databases.php")
-    );
+    assert!(requests(&server).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_token_exits_3() {
+    let server = server(401, json!({ "error": "invalid_token" })).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = bugsplat(&server, dir.path());
+    command.args(["databases", "create", "barney"]);
+
+    let assert = run(command).await.code(3);
+
+    assert!(stderr(&assert).contains("bugsplat login"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

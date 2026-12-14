@@ -43,6 +43,13 @@ impl Config {
                 "Invalid API URL: expected http(s)://host".to_string(),
             ));
         }
+        // Tokens and Client Secrets go to this URL, so plain http is only for a local server.
+        if api_url.scheme() == "http" && !is_loopback(&api_url) {
+            return Err(Error::Usage(
+                "Invalid API URL: use https://. Plain http:// is allowed only for localhost."
+                    .to_string(),
+            ));
+        }
         // Endpoints are appended to this URL, which would land inside a query or fragment.
         if api_url.query().is_some() || api_url.fragment().is_some() {
             return Err(Error::Usage(
@@ -107,6 +114,15 @@ impl std::fmt::Debug for Config {
     }
 }
 
+fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +140,32 @@ mod tests {
             config.url("/symsrv/uploadUrl").as_str(),
             "http://localhost:8085/symsrv/uploadUrl"
         );
+    }
+
+    #[test]
+    fn allows_plain_http_only_for_loopback() {
+        for url in [
+            "http://localhost:8085",
+            "http://LOCALHOST",
+            "http://127.0.0.1:8085",
+            "http://127.1.2.3",
+            "http://[::1]:8085",
+            "https://example.com",
+        ] {
+            assert!(Config::new(Some(url)).is_ok(), "{url}");
+        }
+        for url in [
+            "http://api.bugsplat.com",
+            "http://example.com",
+            "http://localhost.example.com",
+            "http://10.0.0.5:8085",
+            "http://[::2]",
+        ] {
+            let Err(Error::Usage(message)) = Config::new(Some(url)) else {
+                panic!("{url} was accepted");
+            };
+            assert!(message.contains("https://"), "{url}: {message}");
+        }
     }
 
     #[test]

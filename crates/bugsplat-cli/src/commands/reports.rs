@@ -5,6 +5,7 @@ use bugsplat_core::Error;
 use clap::{Args, Subcommand};
 
 use super::replay;
+use super::report_upload;
 use super::tool::{self, FILTER_HELP, ToolArguments};
 use crate::context::Context;
 use crate::output::confirm;
@@ -21,6 +22,12 @@ pub enum ReportsCommand {
     /// Save a crash's replay, the last seconds on screen before the crash, as a page
     /// that plays offline or as its JPEG frames
     Replay(replay::Args),
+    /// Post a crash file, or an error from a stack trace in text
+    #[command(
+        long_about = report_upload::ABOUT,
+        after_long_help = report_upload::after_help()
+    )]
+    Upload(Box<report_upload::Args>),
 }
 
 #[derive(Debug, Args)]
@@ -137,5 +144,6 @@ pub async fn run(command: ReportsCommand, ctx: &Context) -> anyhow::Result<()> {
             tool::call(ctx, "reprocess-report", arguments).await
         }
         ReportsCommand::Replay(args) => replay::run(args, ctx).await,
+        ReportsCommand::Upload(args) => report_upload::run(*args, ctx).await,
     }
 }

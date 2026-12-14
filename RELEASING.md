@@ -1,8 +1,8 @@
 # Releasing the BugSplat CLI
 
-The first release was v0.1.0, and `@bugsplat/cli` is on npm. v0.2.0 is the first release with a signed Windows executable. This page lists what a release does, what had to be in place before the first one, and the steps for each release.
+The first release was v0.1.0, and `@bugsplat/cli` is on npm. v0.2.0 is the first release with a signed Windows executable, and v0.3.0 the first with signed macOS binaries. This page lists what a release does, what had to be in place before the first one, and the steps for each release.
 
-Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. Pushing a tag such as `v0.1.0` runs `.github/workflows/v-release.yml`, which dist generates. That workflow is the only thing in the repository that creates a GitHub Release or publishes a package.
+Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`, which dist generates. That workflow is the only thing in the repository that creates a GitHub Release or publishes a package.
 
 ## What a release contains
 
@@ -10,8 +10,8 @@ The release workflow builds `bugsplat` for five targets and attaches these files
 
 | File | Contents |
 | --- | --- |
-| `bugsplat-cli-aarch64-apple-darwin.tar.gz` | macOS on Apple silicon |
-| `bugsplat-cli-x86_64-apple-darwin.tar.gz` | macOS on Intel |
+| `bugsplat-cli-aarch64-apple-darwin.tar.gz` | macOS on Apple silicon, signed (see "macOS signing and notarization") |
+| `bugsplat-cli-x86_64-apple-darwin.tar.gz` | macOS on Intel, signed |
 | `bugsplat-cli-x86_64-unknown-linux-musl.tar.gz` | Linux x64, statically linked |
 | `bugsplat-cli-aarch64-unknown-linux-musl.tar.gz` | Linux arm64, statically linked |
 | `bugsplat-cli-x86_64-pc-windows-msvc.zip` | Windows x64, signed (see "Windows signing") |
@@ -27,7 +27,7 @@ There is no Windows arm64 build, because dist cannot sign one (see "Windows sign
 
 The Linux binaries are statically linked, so the same file runs on glibc distributions and on Alpine. `bugsplat` verifies HTTPS connections with the CA certificates installed on the system. An image without them, such as `node:22-slim`, needs the `ca-certificates` package, or every command that talks to BugSplat fails with `No CA certificates were loaded from the system`.
 
-The workflow does not publish to npm. A person publishes the npm package from the GitHub Release (see "Publishing to npm").
+After the GitHub Release is created, the workflow publishes the npm package from it (see "Publishing to npm").
 
 We have not run either install script. Run both against the first prerelease before you document them.
 
@@ -49,6 +49,7 @@ A machine without Node.js can use the archive for its platform from the GitHub R
 The "Build release artifacts" workflow (`.github/workflows/build-artifacts.yml`) builds everything in the table above and keeps the files as workflow artifacts for seven days. It never creates a tag, a GitHub Release, or a package. The workflow also:
 
 - builds the Windows binary unsigned, because it has no signing access: it deletes `[dist.azure-windows-sign]` from its copy of `dist-workspace.toml` and builds with `--allow-dirty`;
+- builds the macOS binaries unsigned. It sets none of the `CODESIGN_*` variables, and with them unset dist logs `CODESIGN_IDENTITY is missing` (and the same for the other two) and skips signing, so the configuration needs no change. It then runs the release's macOS signature check (`.github/scripts/verify-macos-signatures.sh`) on each macOS archive and fails if the check accepts it;
 - runs `.github/scripts/smoke-test.sh` on each binary on a runner of its own platform, and on the x64 Windows binary on a Windows on Arm runner as well: `bugsplat --version`, `bugsplat symbols info` on committed PDB, PE, ELF and dSYM fixtures, `bugsplat symbols dump` on the ELF fixture, and `whoami` and `logout` against a session in the file token store. On the runner, the script also checks the operating system's credential store: that the macOS keychain and the Windows Credential Manager answer, and that `whoami` and `logout` use the session file on a Linux machine with no Secret Service. Storing a session needs `bugsplat login`, so the script does not cover it;
 - checks with `.github/scripts/linux-container-test.sh` that each Linux binary has no loader and no shared library, then runs it in an Alpine container and in a Debian slim container with no network: `bugsplat --version`, `symbols info`, and `symbols dump` on the ELF fixture, on an ELF file with a Swift symbol, on the image's shell and on `bugsplat` itself;
 - installs the generated npm package into a temporary project with `.github/scripts/npm-package-test.sh` and runs `bugsplat --version` through it. The script points the package's download URL at the archives the run just built, because the GitHub Release does not exist yet.
@@ -111,26 +112,42 @@ Each of these needs a person with access we do not give to automation.
 1. **Make the repository public.** The npm package and both install scripts download from GitHub Releases, which only works for a public repository.
 2. **Choose who publishes to npm.** That person needs permission to publish packages in the `@bugsplat` organization on npmjs.com. See "Publishing to npm".
 3. **Agree on the version.** `Cargo.toml` says `0.1.0`.
-4. **Sign the macOS binaries.** See "macOS signing and notarization". The certificate has to come from our Apple Developer account.
+4. **Sign the macOS binaries.** See "macOS signing and notarization". The certificate has to be a Developer ID Application certificate from our Apple Developer account, in three secrets of the `release` environment. They were added on 2026-12-12; without them, every tagged release fails in the macOS builds before it publishes anything.
 5. **Set up Windows signing.** See "Windows signing". Until it is set up, every tagged release fails before it publishes anything.
 
 ## Publishing to npm
 
-A person publishes each version, from the package file the release built:
+After `host` creates the GitHub Release, `release.yml` calls `.github/workflows/publish.yml` (`publish-jobs` in `dist-workspace.toml`). That job downloads `bugsplat-cli-npm-package.tar.gz` from the release and publishes it with npm's [trusted publishing](https://docs.npmjs.com/trusted-publishers): npm accepts the GitHub Actions run itself, so no npm token is stored anywhere. A release is published under npm's `latest` tag and a prerelease under `next`, so `npm install @bugsplat/cli` gets a prerelease only when asked for it. `announce` waits for the publish job, but the GitHub Release already exists when it runs, so a failed publish leaves a release without an npm package.
+
+We use our own job in place of dist's (`publish-jobs = ["npm"]`), which signs in with an `NPM_TOKEN` secret on Node.js 20. npm's [access token page](https://docs.npmjs.com/about-access-tokens) says publishing new versions directly with a token will be removed in January 2027. Trusted publishing needs Node.js 22.14 or later, npm 11.5.1 or later and the `id-token: write` permission; the job runs Node.js 24.
+
+### The trusted publisher
+
+Someone with publish rights in the `@bugsplat` organization adds it on npmjs.com, under the package's **Settings**, then **Trusted publishing**, choosing GitHub Actions:
+
+| Field | Value |
+| --- | --- |
+| Organization or user | `BugSplat-Git` |
+| Repository | `bugsplat-cli` |
+| Workflow filename | `release.yml` |
+| Environment name | `release` |
+
+- The workflow filename is `release.yml`, the workflow the tag starts, not `publish.yml`: npm checks the calling workflow's name when the publish runs in a reusable workflow.
+- Under allowed actions, permit `npm publish`. A configuration created after 2026-09-03 allows only `npm stage publish` until you do.
+- npm does not check the configuration when you save it; a mistake shows only when the job publishes.
+- npm drops a new configuration that has not published within two days, so add it shortly before the release that will use it.
+- Once a release has published this way, npm recommends **Require two-factor authentication and disallow tokens** under Publishing access, and revoking tokens nobody needs.
+
+### Publishing by hand
+
+If the publish job fails, publish the package from the GitHub Release yourself, after `npm login`:
 
 ```bash
-gh release download v0.1.0 --pattern bugsplat-cli-npm-package.tar.gz
+gh release download v0.3.0 --pattern bugsplat-cli-npm-package.tar.gz
 npm publish --access public bugsplat-cli-npm-package.tar.gz
 ```
 
-Run `npm login` first. `--access public` is required because npm publishes a scoped package as private by default.
-
-We publish by hand for two reasons:
-
-- npm's [trusted publishing](https://docs.npmjs.com/trusted-publishers), which lets a workflow publish without a stored token, is set up on the package's settings page. The package has to exist first, so someone has to publish the first version.
-- dist 0.34.0 can generate an npm publish job (`publish-jobs = ["npm"]`), and that job signs in with an `NPM_TOKEN` secret on Node.js 20. npm's [access token page](https://docs.npmjs.com/about-access-tokens) says publishing new versions directly with a token will be removed in January 2027.
-
-To publish later releases from the workflow, the repository needs its own publish job in place of dist's: Node.js 22.14 or later, npm 11.5.1 or later, the `id-token: write` permission, and a trusted publisher on npmjs.com that names this repository and its release workflow. We have not written or tested that job.
+`--access public` is required because npm publishes a scoped package as private by default. For a prerelease, add `--tag next`.
 
 ## macOS signing and notarization
 
@@ -148,8 +165,8 @@ Every new version has a new hash, so after every upgrade macOS asks for the logi
 ### What signing needs
 
 1. Our membership in the Apple Developer Program.
-2. A **Developer ID Application** certificate, exported from Keychain Access with its private key as a `.p12` file with a password.
-3. Three repository secrets:
+2. A **Developer ID Application** certificate, exported from Keychain Access with its private key as a `.p12` file with a password. It has to be this type: an Apple Development, Apple Distribution or Developer ID Installer certificate signs too, but the release's check below rejects it, and macOS does not trust such a signature on a downloaded program.
+3. Three **environment secrets in the `release` environment** (the one Windows signing uses; see "Windows signing"). The build jobs run in that environment, which only `v*` tags can use, so pull requests and branches never see the certificate. Repository secrets would work as well, but would be readable by any workflow.
 
    | Secret | Value |
    | --- | --- |
@@ -157,15 +174,39 @@ Every new version has a new hash, so after every upgrade macOS asks for the logi
    | `CODESIGN_CERTIFICATE_PASSWORD` | The password of the `.p12` file |
    | `CODESIGN_IDENTITY` | The certificate's name, in the form `Developer ID Application: <team name> (<team ID>)` |
 
-4. In `dist-workspace.toml`, uncomment `macos-sign = true` and `github-build-setup`, run `dist generate`, and commit both files.
+4. `macos-sign = true` and `github-build-setup` in `dist-workspace.toml`, which are already set.
 
-Add the secrets before you turn on `macos-sign`. dist reads an unset GitHub secret as an empty value and tries to sign with it. We read this in dist 0.34.0's source and have not run it.
+The certificate can be the one `bugsplat-apple` signs with. That repository keeps it in the secrets `BUILD_CERTIFICATE_BASE64` and `P12_PASSWORD`; GitHub never shows a secret's value again, so add the same two values here under dist's names, plus the identity.
 
 `github-build-setup` adds the step in `.github/release-build-setup.yml` to the release build. The step sets `CODESIGN_OPTIONS=runtime`, which makes dist sign with the hardened runtime. Apple's notary service rejects a binary without it.
 
-With signing on, dist runs `codesign` on the two macOS binaries during the release build. The "Build release artifacts" workflow never receives the secrets, so its macOS binaries stay unsigned. To see a signed build before the real release, push a prerelease tag (step 3 of the checklist).
+dist's workflow template gives the three secrets to every build job, the Linux ones in third-party containers included, and has no setting to limit them. A second step in `.github/release-build-setup.yml` sets them to empty on every runner that is not macOS, before dist, cargo and the crates' build scripts run; dist reads them only on a macOS host. The steps before it (checkout, the Windows long-path setting, the Rust install check) still see them. On the macOS builds the crates' build scripts see them too, because dist signs in the same job that compiles.
 
-Check a signed binary with:
+With signing on, dist runs `codesign` on each macOS binary during the release build, before it archives the binary and writes its checksum. The "Build release artifacts" workflow never receives the secrets, so its macOS binaries stay unsigned. To see a signed build before the real release, push a prerelease tag (step 3 of the checklist).
+
+### When the secrets are missing
+
+Add the three secrets before you push a release tag. What dist 0.34.0 does depends on whether a variable is unset or empty (`Codesign::new` and `Keychain` in [`cargo-dist/src/sign/macos.rs`](https://github.com/axodotdev/cargo-dist/blob/v0.34.0/cargo-dist/src/sign/macos.rs)):
+
+- **Unset**, as in "Build release artifacts": dist logs `CODESIGN_IDENTITY is missing` (and the same for each other missing variable), skips signing, and the build succeeds unsigned.
+- **Empty**, as in a tagged release without the secrets: `release.yml` sets the three variables from `secrets`, and GitHub gives a secret that does not exist the empty string, so the variables are set. dist then signs: the empty certificate decodes as valid, empty base64, dist creates a temporary keychain, and `security import` of the empty `.p12` fails. `dist build` stops with `failed to import certificate` in both macOS build jobs, so `host` never runs and nothing is published. The other targets build normally.
+- **Wrong**: a value that is not base64 stops the build with `We failed to decode the certificate stored in the CODESIGN_CERTIFICATE environment variable`; a wrong password fails the same `security import`; an identity that is not in the certificate fails `codesign`.
+
+We read this in the source and have not run a release without the secrets. If dist ever let one through unsigned, `verify-macos-signatures` would still stop it.
+
+### The release's check
+
+`custom-verify-macos-signatures` (`.github/workflows/verify-macos-signatures.yml`, listed in `global-artifacts-jobs`) runs on one macOS runner after the builds and before `host`. For each macOS archive in the plan, `.github/scripts/verify-macos-signatures.sh` checks that the archive matches its `.sha256` and that every Mach-O file in it:
+
+- passes `codesign --verify --strict`;
+- has a designated requirement that names a team identifier (`certificate leaf[subject.OU] = <team ID>`). The linker's ad hoc signature on the Apple silicon build passes `--verify`; its requirement is only a `cdhash`;
+- was signed by a `Developer ID Application` certificate, with the hardened runtime.
+
+`host` runs only if the check passed. "Build release artifacts" runs the same script on its unsigned builds and fails if the script accepts them.
+
+### Check a signed binary
+
+By hand, on a Mac:
 
 ```bash
 codesign --verify --strict --verbose=2 bugsplat
@@ -174,7 +215,12 @@ codesign -d -r- bugsplat
 
 The second command has to print a requirement that contains `identifier bugsplat` and your team ID, with no `cdhash`.
 
-We have not signed a build, because we have no certificate. Everything in this section comes from dist 0.34.0's source and from a dry run of `dist generate`.
+What has been checked so far (2026-12-12):
+
+- The three secrets are in the `release` environment, from a Developer ID Application certificate for BugSplat, LLC (TN6R4Q475K).
+- That `.p12`, imported into a temporary keychain on an Apple silicon Mac, signed a freshly linked arm64 binary with dist's command (`codesign --sign <identity> --options runtime --keychain <keychain>`), replacing the linker's ad hoc signature, and the check script accepted the result. "Build release artifacts" shows the script rejecting unsigned and ad hoc signed builds.
+
+Not checked yet: signing inside the release workflow with the secrets, a signed x86_64 binary, and whether macOS keeps the stored session without asking for the password when one signed version replaces another. A prerelease tag covers the first two; the third needs two signed releases.
 
 ### Notarization
 
@@ -197,7 +243,7 @@ Notarization records the signed binary with Apple and does not change the file, 
 
 ### What the release does
 
-The release signs `bugsplat.exe` and the PowerShell installer with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/) through dist's own support for it (`[dist.azure-windows-sign]` in `dist-workspace.toml`, documented in [dist's Windows signing guide](https://axodotdev.github.io/cargo-dist/book/supplychain-security/signing/windows.html)). Signing in to Azure uses OpenID Connect, so no client secret or password is stored anywhere. In `v-release.yml`:
+The release signs `bugsplat.exe` and the PowerShell installer with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/) through dist's own support for it (`[dist.azure-windows-sign]` in `dist-workspace.toml`, documented in [dist's Windows signing guide](https://axodotdev.github.io/cargo-dist/book/supplychain-security/signing/windows.html)). Signing in to Azure uses OpenID Connect, so no client secret or password is stored anywhere. In `release.yml`:
 
 1. `build-local-artifacts` signs the Windows `bugsplat.exe` right after `cargo build` and before dist zips it and writes its `.sha256`. The archive, its checksum, and `sha256.sum` all describe the signed file. The installers and the npm package download that archive and embed no checksums.
 2. `custom-verify-windows-signatures` (`.github/workflows/verify-windows-signatures.yml`) unzips every Windows archive in the plan and fails unless each `.exe` and `.dll` has a `Valid` Authenticode signature with a timestamp and matches its `.sha256`. dist skips signing silently on any host but x64 Windows, so this check is what stops an unsigned build.
@@ -220,7 +266,7 @@ dist signs only on x64 Windows and refuses to configure signing while any other 
    | `AZURE_TENANT_ID` | The Azure tenant ID |
    | `AZURE_SUBSCRIPTION_ID` | The subscription that holds the signing account |
 
-6. **dist-workspace.toml.** `[dist.azure-windows-sign]` holds the account's endpoint, the signing account name and the certificate profile name. dist reads them only from that file. They are not secrets. Changing them does not change `v-release.yml`, so `dist generate` is not needed.
+6. **dist-workspace.toml.** `[dist.azure-windows-sign]` holds the account's endpoint, the signing account name and the certificate profile name. dist reads them only from that file. They are not secrets. Changing them does not change `release.yml`, so `dist generate` is not needed.
 
 Until all of this is in place, a tagged release fails before `host`: at the Azure login if the secrets or the federated credential are missing. Pull requests never run the release workflow. "Build release artifacts" builds unsigned and needs none of it.
 
@@ -240,7 +286,7 @@ We have not signed a build, because the signing account is not set up. Everythin
 
 1. **Set the version.** Change `version` under `[workspace.package]` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge the change to `main` through a pull request. The tag has to match this version.
 2. **Build every target.** Run the "Build release artifacts" workflow on `main` and wait for every job to pass.
-3. **Rehearse with a prerelease** when the release workflow or signing changed since the last release. Set the version to a prerelease such as `0.2.0-rc.1`, tag it `v0.2.0-rc.1`, and push the tag. The workflow creates a GitHub prerelease. A prerelease works while the repository is private, but only people with access to the repository can download its files. Check the files, then delete the prerelease and its tag if you do not want to keep them.
+3. **Rehearse with a prerelease** when the release workflow, signing or publishing changed since the last release. Set the version to a prerelease such as `0.3.1-rc.1`, tag it `v0.3.1-rc.1`, and push the tag. The workflow creates a GitHub prerelease and publishes it to npm under the `next` tag. Check the files. You can delete the GitHub prerelease and its tag, but the npm version stays: npm never lets a version number be used twice, and allows unpublishing only in the first 72 hours.
 4. **Tag the release** on the `main` commit from step 1:
 
    ```bash
@@ -249,9 +295,9 @@ We have not signed a build, because the signing account is not set up. Everythin
    git push origin v0.1.0
    ```
 
-5. **Watch the Release workflow** with `gh run watch`. It builds the five targets, signs and checks the Windows files, and creates the GitHub Release.
+5. **Watch the Release workflow** with `gh run watch`. It builds the five targets, signs and checks the Windows and macOS files, creates the GitHub Release, and publishes the npm package.
 6. **Check the GitHub Release.** It has the files listed under "What a release contains".
-7. **Publish the npm package** with the two commands under "Publishing to npm", then check it in an empty folder:
+7. **Check the npm package** in an empty folder. If the publish job failed, publish by hand first (see "Publishing by hand"):
 
    ```bash
    npm view @bugsplat/cli version
@@ -269,5 +315,5 @@ npm never lets a version number be reused, so a release that published a broken 
 
 - Rust is pinned in `rust-toolchain.toml`. CI, the release builds, and your machine all read that file.
 - The C and C++ toolchain of the Linux builds is pinned by the image digests under `[dist.github-custom-runners]` in `dist-workspace.toml`. See "The Linux build image".
-- dist is pinned by `cargo-dist-version` in `dist-workspace.toml`. Install the same version locally before you run `dist generate`, because the release workflow fails when `v-release.yml` differs from what its dist version generates.
-- The actions in `v-release.yml` are pinned to commits under `[dist.github-action-commits]` in `dist-workspace.toml`. Dependabot does not update that workflow; change the pins there and run `dist generate`.
+- dist is pinned by `cargo-dist-version` in `dist-workspace.toml`. Install the same version locally before you run `dist generate`, because the release workflow fails when `release.yml` differs from what its dist version generates. The Linux job of CI runs `dist generate --check` with that version, so a pull request that leaves the file out of date fails.
+- The actions in `release.yml` are pinned to commits under `[dist.github-action-commits]` in `dist-workspace.toml`. Dependabot does not update that workflow; change the pins there and run `dist generate`.

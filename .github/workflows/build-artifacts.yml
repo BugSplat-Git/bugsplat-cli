@@ -2,7 +2,7 @@ name: Build release artifacts
 
 # Builds what a release would build, for every target, and keeps the result as workflow
 # artifacts. It never tags, creates a GitHub Release or publishes a package; only
-# v-release.yml does, and only for a `v*` tag.
+# release.yml does, for a version tag.
 #
 # Manual only: in a private repository the two macOS jobs bill at 10x and the Windows jobs
 # at 2x the Linux rate.
@@ -22,7 +22,7 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
-  # The jobs below repeat the steps of v-release.yml's build jobs and take their runners,
+  # The jobs below repeat the steps of release.yml's build jobs and take their runners,
   # containers and commands from `dist plan`, so they build what a release builds.
   plan:
     name: Plan
@@ -86,7 +86,7 @@ jobs:
           ${{ matrix.packages_install }}
       # The release signs the Windows build inside `dist build`, and this workflow has no signing
       # access. Without the table dist builds unsigned; --allow-dirty stops it rejecting
-      # v-release.yml, which no longer matches the edited config.
+      # release.yml, which no longer matches the edited config.
       - name: Turn off Windows signing
         if: ${{ runner.os == 'Windows' }}
         shell: bash
@@ -119,6 +119,24 @@ jobs:
           archive=target/distrib/bugsplat-cli-$TARGET.tar.gz
           [[ -e $archive ]] || archive=target/distrib/bugsplat-cli-$TARGET.zip
           .github/scripts/smoke-test.sh "$archive" "$TARGET"
+      # dist signs a macOS binary only when CODESIGN_CERTIFICATE, CODESIGN_CERTIFICATE_PASSWORD
+      # and CODESIGN_IDENTITY are set, and this workflow sets none of them, so its macOS
+      # binaries are unsigned or carry only the linker's ad hoc signature. The release's check
+      # (verify-macos-signatures.yml) has to reject them.
+      - name: Check that the release's macOS signature check rejects this build
+        if: ${{ runner.os == 'macOS' }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.targets[0] }}
+        run: |
+          if out=$(.github/scripts/verify-macos-signatures.sh target/distrib "bugsplat-cli-$TARGET.tar.gz" 2>&1); then
+            echo "$out"
+            echo "::error::verify-macos-signatures.sh accepted a build without a Developer ID signature"
+            exit 1
+          fi
+          sed 's/^::error::/rejected as expected: /' <<< "$out"
+          grep -Eq 'no valid signature|names no team identifier' <<< "$out"
+          ! grep -Eq 'missing archive|checksum mismatch|no Mach-O' <<< "$out"
 
   # `docker run` on the runner, not a job container: GitHub's JavaScript actions don't run in
   # an Alpine container on an arm64 runner.

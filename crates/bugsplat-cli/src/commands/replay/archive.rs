@@ -84,6 +84,28 @@ impl Wanted {
     }
 }
 
+/// Which command is reading the archive. Each reads only its own files, so a file the other
+/// command needs can't make it fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Replay,
+    /// The replay is read only for its last frame's time, so one too large to read is skipped.
+    Breadcrumbs,
+}
+
+impl Purpose {
+    fn needs(self, kind: &Wanted) -> bool {
+        match self {
+            Self::Replay => !matches!(kind, Wanted::Breadcrumbs),
+            Self::Breadcrumbs => matches!(kind, Wanted::Breadcrumbs | Wanted::Bsr),
+        }
+    }
+
+    fn requires(self, kind: &Wanted) -> bool {
+        self == Self::Replay || matches!(kind, Wanted::Breadcrumbs)
+    }
+}
+
 pub fn base_name(name: &str) -> &str {
     name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
@@ -109,19 +131,19 @@ pub fn sniff(path: &Path) -> io::Result<Kind> {
     })
 }
 
-/// The replay files in the archive at `path`.
-pub fn read(path: &Path, kind: Kind) -> Result<ReplayFiles, Error> {
+/// The files `purpose` needs from the archive at `path`.
+pub fn read(path: &Path, kind: Kind, purpose: Purpose) -> Result<ReplayFiles, Error> {
     match kind {
         Kind::Bsr => Ok(ReplayFiles {
             bsr: Some(read_limited(File::open(path)?, MAX_BSR, BSR_NAME)?),
             ..ReplayFiles::default()
         }),
-        Kind::Zip => read_zip(path),
-        Kind::UeCrash => read_uecrash(BufReader::new(File::open(path)?)),
+        Kind::Zip => read_zip(path, purpose),
+        Kind::UeCrash => read_uecrash(BufReader::new(File::open(path)?), purpose),
     }
 }
 
-fn read_zip(path: &Path) -> Result<ReplayFiles, Error> {
+fn read_zip(path: &Path, purpose: Purpose) -> Result<ReplayFiles, Error> {
     let not_a_zip = |error: zip::result::ZipError| {
         Error::Other(format!("{} is not a readable zip: {error}", path.display()))
     };
@@ -134,7 +156,7 @@ fn read_zip(path: &Path) -> Result<ReplayFiles, Error> {
         if name.ends_with('/') {
             continue;
         }
-        if let Some(kind) = Wanted::of(&name) {
+        if let Some(kind) = Wanted::of(&name).filter(|kind| purpose.needs(kind)) {
             let depth = name.matches(['/', '\\']).count();
             wanted.push((depth, index, base_name(&name).to_ascii_lowercase(), kind));
         }
@@ -152,8 +174,11 @@ fn read_zip(path: &Path) -> Result<ReplayFiles, Error> {
             continue;
         }
         let entry = archive.by_index(index).map_err(not_a_zip)?;
-        let bytes = read_limited(entry, kind.limit(), &name)?;
-        files.keep(kind, name, bytes);
+        match read_limited(entry, kind.limit(), &name) {
+            Ok(bytes) => files.keep(kind, name, bytes),
+            Err(_) if !purpose.requires(&kind) => {}
+            Err(error) => return Err(error),
+        }
     }
     Ok(files)
 }
@@ -184,7 +209,7 @@ impl ReplayFiles {
     }
 }
 
-fn read_uecrash<R: Read + Seek>(mut input: R) -> Result<ReplayFiles, Error> {
+fn read_uecrash<R: Read + Seek>(mut input: R, purpose: Purpose) -> Result<ReplayFiles, Error> {
     let mut magic = [0u8; 2];
     let read = read_up_to(&mut input, &mut magic)?;
     input.seek(SeekFrom::Start(0))?;
@@ -198,10 +223,10 @@ fn read_uecrash<R: Read + Seek>(mut input: R) -> Result<ReplayFiles, Error> {
         }
         _ => Box::new(DeflateDecoder::new(input)),
     };
-    read_ue_container(decoder.take(MAX_UECRASH_UNPACKED))
+    read_ue_container(decoder.take(MAX_UECRASH_UNPACKED), purpose)
 }
 
-fn read_ue_container(mut input: impl Read) -> Result<ReplayFiles, Error> {
+fn read_ue_container(mut input: impl Read, purpose: Purpose) -> Result<ReplayFiles, Error> {
     let mut header = vec![0u8; UE_CONTAINER_HEADER_LEN];
     let read = read_up_to(&mut input, &mut header[..UE5_MARKER.len()]).map_err(|_| unreadable())?;
     if read < UE5_MARKER.len() {
@@ -234,13 +259,23 @@ fn read_ue_container(mut input: impl Read) -> Result<ReplayFiles, Error> {
             entry[8 + UE_NAME_LEN..].try_into().unwrap(),
         ));
         let mut body = (&mut input).take(size);
-        match Wanted::of(&name).filter(|kind| files.wants(kind, &name)) {
+        match Wanted::of(&name).filter(|kind| purpose.needs(kind) && files.wants(kind, &name)) {
             Some(Wanted::LegacyFrame) => {
                 files.legacy_frames += 1;
                 io::copy(&mut body, &mut io::sink())?;
             }
             Some(kind) => {
-                let bytes = read_limited(&mut body, kind.limit(), &name)?;
+                let bytes = match read_limited(&mut body, kind.limit(), &name) {
+                    Ok(bytes) => bytes,
+                    Err(_) if !purpose.requires(&kind) => {
+                        io::copy(&mut body, &mut io::sink())?;
+                        if body.limit() > 0 {
+                            break;
+                        }
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 if bytes.len() as u64 != size {
                     break;
                 }
@@ -323,7 +358,11 @@ pub(crate) mod tests {
     }
 
     fn uecrash(compressed: Vec<u8>) -> ReplayFiles {
-        read_uecrash(Cursor::new(compressed)).unwrap()
+        read_uecrash(Cursor::new(compressed), Purpose::Replay).unwrap()
+    }
+
+    fn breadcrumbs_uecrash(compressed: Vec<u8>) -> ReplayFiles {
+        read_uecrash(Cursor::new(compressed), Purpose::Breadcrumbs).unwrap()
     }
 
     #[test]
@@ -353,7 +392,7 @@ pub(crate) mod tests {
             ],
             true,
         );
-        let files = uecrash(zlib(&container));
+        let files = breadcrumbs_uecrash(zlib(&container));
         assert_eq!(
             files.breadcrumbs,
             Some((
@@ -390,8 +429,42 @@ pub(crate) mod tests {
 
     #[test]
     fn garbage_is_not_a_uecrash() {
-        assert!(read_uecrash(Cursor::new(b"hello world".to_vec())).is_err());
-        assert!(read_uecrash(Cursor::new(b"h".to_vec())).is_err());
+        assert!(read_uecrash(Cursor::new(b"hello world".to_vec()), Purpose::Replay).is_err());
+        assert!(read_uecrash(Cursor::new(b"h".to_vec()), Purpose::Replay).is_err());
+    }
+
+    #[test]
+    fn replay_ignores_an_oversized_breadcrumb_file() {
+        let crumbs = vec![0u8; MAX_BREADCRUMBS as usize + 1];
+        let container = ue_container(
+            &[
+                ("bugsplat-breadcrumbs.bsb", &crumbs),
+                ("bugsplat-replay.bsr", b"BSREPLAY..."),
+            ],
+            true,
+        );
+        let files = uecrash(zlib(&container));
+        assert_eq!(files.bsr.as_deref(), Some(&b"BSREPLAY..."[..]));
+        assert!(files.breadcrumbs.is_none());
+        assert!(read_uecrash(Cursor::new(zlib(&container)), Purpose::Breadcrumbs).is_err());
+    }
+
+    #[test]
+    fn breadcrumbs_skip_an_oversized_replay() {
+        let replay = vec![0u8; MAX_BSR as usize + 1];
+        let container = ue_container(
+            &[
+                ("bugsplat-replay.bsr", &replay),
+                ("bugsplat-breadcrumbs.bsb", b"BSCRUMBS..."),
+            ],
+            true,
+        );
+        let files = breadcrumbs_uecrash(zlib(&container));
+        assert!(files.bsr.is_none());
+        assert_eq!(
+            files.breadcrumbs.map(|(_, bytes)| bytes),
+            Some(b"BSCRUMBS...".to_vec())
+        );
     }
 
     #[test]

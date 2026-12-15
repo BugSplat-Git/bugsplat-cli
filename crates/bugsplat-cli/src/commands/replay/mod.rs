@@ -80,7 +80,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
 
     let files = match (&args.file, args.id) {
         (Some(path), _) => read_file(path.clone()).await?,
-        (None, Some(id)) => download(ctx, id, "replay").await?,
+        (None, Some(id)) => download(ctx, id, archive::Purpose::Replay).await?,
         (None, None) => unreachable!("clap requires an id or --file"),
     };
 
@@ -156,15 +156,23 @@ async fn read_file(path: PathBuf) -> anyhow::Result<ReplayFiles> {
     tokio::task::spawn_blocking(move || {
         let kind = archive::sniff(&path)
             .map_err(|error| Error::Usage(format!("Could not read {}: {error}", path.display())))?;
-        archive::read(&path, kind)
+        archive::read(&path, kind, archive::Purpose::Replay)
     })
     .await?
     .map_err(Into::into)
 }
 
 /// `get-report` links the archive the app uploaded; the link is signed, so it is fetched
-/// without the bearer token and never printed. `what` names what the caller looks for in it.
-pub(crate) async fn download(ctx: &Context, id: u64, what: &str) -> anyhow::Result<ReplayFiles> {
+/// without the bearer token and never printed.
+pub(crate) async fn download(
+    ctx: &Context,
+    id: u64,
+    purpose: archive::Purpose,
+) -> anyhow::Result<ReplayFiles> {
+    let what = match purpose {
+        archive::Purpose::Replay => "replay",
+        archive::Purpose::Breadcrumbs => "breadcrumbs",
+    };
     let report = tool::call_for_json(
         ctx,
         "get-report",
@@ -246,7 +254,7 @@ pub(crate) async fn download(ctx: &Context, id: u64, what: &str) -> anyhow::Resu
     let path = file.into_temp_path();
     tokio::task::spawn_blocking(move || {
         let kind = archive::sniff(&path)?;
-        archive::read(&path, kind)
+        archive::read(&path, kind, purpose)
     })
     .await?
     .map_err(Into::into)

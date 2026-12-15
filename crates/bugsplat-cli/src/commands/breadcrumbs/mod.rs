@@ -66,7 +66,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
             tokio::task::spawn_blocking(move || read_file(&path)).await??
         }
         (None, Some(id)) => {
-            let files = replay::download(ctx, id, "breadcrumbs").await?;
+            let files = replay::download(ctx, id, archive::Purpose::Breadcrumbs).await?;
             found_in(files)
                 .ok_or_else(|| Error::Other(format!("Crash {id} has no breadcrumbs.")))?
         }
@@ -147,7 +147,7 @@ fn read_file(path: &Path) -> anyhow::Result<Found> {
         });
     }
     let kind = archive::sniff(path).map_err(unreadable)?;
-    found_in(archive::read(path, kind)?)
+    found_in(archive::read(path, kind, archive::Purpose::Breadcrumbs)?)
         .ok_or_else(|| Error::Other(format!("{} has no breadcrumbs.", path.display())).into())
 }
 

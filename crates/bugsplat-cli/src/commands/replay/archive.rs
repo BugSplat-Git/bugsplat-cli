@@ -173,8 +173,11 @@ fn read_zip(path: &Path, purpose: Purpose) -> Result<ReplayFiles, Error> {
         if !files.wants(&kind, &name) {
             continue;
         }
-        let entry = archive.by_index(index).map_err(not_a_zip)?;
-        match read_limited(entry, kind.limit(), &name) {
+        let read = archive
+            .by_index(index)
+            .map_err(not_a_zip)
+            .and_then(|entry| read_limited(entry, kind.limit(), &name));
+        match read {
             Ok(bytes) => files.keep(kind, name, bytes),
             Err(_) if !purpose.requires(&kind) => {}
             Err(error) => return Err(error),
@@ -447,6 +450,40 @@ pub(crate) mod tests {
         assert_eq!(files.bsr.as_deref(), Some(&b"BSREPLAY..."[..]));
         assert!(files.breadcrumbs.is_none());
         assert!(read_uecrash(Cursor::new(zlib(&container)), Purpose::Breadcrumbs).is_err());
+    }
+
+    /// A zip whose `unreadable` entry uses a compression method the reader doesn't support.
+    fn zip_with_unreadable(unreadable: &str, readable: &str) -> tempfile::NamedTempFile {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file(unreadable, stored).unwrap();
+        writer.write_all(b"BSREPLAY...").unwrap();
+        writer.start_file(readable, stored).unwrap();
+        writer.write_all(b"BSCRUMBS...").unwrap();
+        let mut bytes = writer.finish().unwrap().into_inner();
+        // Bzip2 (12) in the first local header and in its central directory entry.
+        bytes[8] = 12;
+        let central = bytes
+            .windows(4)
+            .position(|window| window == b"PK\x01\x02")
+            .unwrap();
+        bytes[central + 10] = 12;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(&bytes).unwrap();
+        file
+    }
+
+    #[test]
+    fn breadcrumbs_skip_a_replay_the_zip_cannot_open() {
+        let file = zip_with_unreadable(BSR_NAME, BSB_NAME);
+        let files = read(file.path(), Kind::Zip, Purpose::Breadcrumbs).unwrap();
+        assert!(files.bsr.is_none());
+        assert_eq!(
+            files.breadcrumbs.map(|(_, bytes)| bytes),
+            Some(b"BSCRUMBS...".to_vec())
+        );
+        assert!(read(file.path(), Kind::Zip, Purpose::Replay).is_err());
     }
 
     #[test]

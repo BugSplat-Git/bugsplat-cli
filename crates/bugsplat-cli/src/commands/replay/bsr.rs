@@ -88,7 +88,7 @@ pub fn read(blob: &[u8]) -> Option<Replay<'_>> {
         let payload = (seq.is_multiple_of(2) && length <= slot_capacity)
             .then(|| range(blob, payload_start, u64::from(length)))
             .flatten()
-            .filter(|payload| crc32(payload) == u32_at(entry, 8));
+            .filter(|payload| entry_crc(entry, payload) == u32_at(entry, 8));
         match payload {
             Some(data) => frames.push(Frame {
                 seq,
@@ -156,6 +156,17 @@ fn text(field: &[u8]) -> String {
 pub fn crc32(bytes: &[u8]) -> u32 {
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(bytes);
+    hasher.finalize()
+}
+
+/// A slot's CRC covers its committed seq and the rest of its directory entry as well as the
+/// payload, so a copy taken while the slot was rewritten, holding the old seq next to the new
+/// frame, fails it rather than putting the new frame in the old one's place.
+fn entry_crc(entry: &[u8], payload: &[u8]) -> u32 {
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&entry[..8]);
+    hasher.update(&entry[12..32]);
+    hasher.update(payload);
     hasher.finalize()
 }
 
@@ -317,6 +328,24 @@ mod tests {
         let replay = read(&blob[..128 + 32 * 3 + 5]).unwrap();
         assert!(replay.frames.is_empty());
         assert_eq!(replay.invalid_slots, 3);
+    }
+
+    /// The golden `stale-seq` file holds one such copy; this builds another from a writer's output:
+    /// an even seq other than the one slot 2 was committed with, then a capture time changed.
+    #[test]
+    fn a_copy_with_an_old_seq_and_a_new_frame_is_dropped() {
+        let (blob, _) = golden("partial-ring");
+        let entry = 128 + 32 * 2;
+        assert_eq!(u32_at(&blob, entry), 6);
+        let mut torn = blob.clone();
+        torn[entry..entry + 4].copy_from_slice(&2u32.to_le_bytes());
+        let replay = read(&torn).unwrap();
+        assert_eq!(replay.invalid_slots, 1);
+        assert!(replay.frames.iter().all(|f| f.slot != 2));
+
+        let mut torn = blob;
+        torn[entry + 16] ^= 1;
+        assert_eq!(read(&torn).unwrap().invalid_slots, 1);
     }
 
     #[test]

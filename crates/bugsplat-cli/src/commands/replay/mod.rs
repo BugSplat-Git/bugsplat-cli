@@ -68,9 +68,9 @@ struct FramesSummary {
     sdk: String,
     sdk_version: String,
     frames: usize,
-    start: String,
-    end: String,
-    duration_seconds: f64,
+    start: Option<String>,
+    end: Option<String>,
+    duration_seconds: Option<f64>,
     invalid_slots: usize,
 }
 
@@ -276,18 +276,20 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
         };
         return Err(Error::Other(message).into());
     };
+    let has_times = html::has_times(&replay);
     let summary = FramesSummary {
         recording: "frames",
         output: output.to_path_buf(),
         sdk: replay.header.sdk.clone(),
         sdk_version: replay.header.sdk_version.clone(),
         frames: replay.frames.len(),
-        start: time::iso(first.capture_time_micros),
-        end: time::iso(last.capture_time_micros),
-        duration_seconds: last
-            .capture_time_micros
-            .saturating_sub(first.capture_time_micros) as f64
-            / 1_000_000.0,
+        start: has_times.then(|| time::iso(first.capture_time_micros)),
+        end: has_times.then(|| time::iso(last.capture_time_micros)),
+        duration_seconds: has_times.then(|| {
+            last.capture_time_micros
+                .saturating_sub(first.capture_time_micros) as f64
+                / 1_000_000.0
+        }),
         invalid_slots: replay.invalid_slots,
     };
 
@@ -298,7 +300,7 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
         ),
         (None, id) => format!("Replay for crash {}", id.unwrap_or_default()),
     };
-    let data = html::export_data(&replay, &title, now_micros());
+    let data = html::export_data(&replay, &title, now_micros(), args.format == Format::Html);
     match args.format {
         Format::Html => write_file(output, html::page(&data).as_bytes(), args.force)?,
         Format::Frames => write_frame_folder(&replay, &data, output, args.force)?,
@@ -314,9 +316,19 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
             n => format!(" ({n} damaged or cut off, skipped)"),
         };
         println!("  frames    {}{skipped}", summary.frames);
-        println!("  start     {}", summary.start);
-        println!("  end       {}", summary.end);
-        println!("  duration  {:.1} s", summary.duration_seconds);
+        let unknown = || "unknown".to_string();
+        println!(
+            "  start     {}",
+            summary.start.clone().unwrap_or_else(unknown)
+        );
+        println!(
+            "  end       {}",
+            summary.end.clone().unwrap_or_else(unknown)
+        );
+        match summary.duration_seconds {
+            Some(seconds) => println!("  duration  {seconds:.1} s"),
+            None => println!("  duration  unknown"),
+        }
         if !summary.sdk.is_empty() {
             println!(
                 "  sdk       {}",

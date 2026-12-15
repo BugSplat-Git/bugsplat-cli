@@ -147,7 +147,7 @@ fn read_slot(slot: &[u8], seq: u32, kind: Kind) -> Option<(Entry, u32)> {
         || repeat < 1
         || category_len > MAX_CATEGORY
         || used > slot.len()
-        || crc32(&slot[8..used]) != u32_at(slot, 4)
+        || slot_crc(slot, used) != u32_at(slot, 4)
     {
         return None;
     }
@@ -320,6 +320,16 @@ fn crc32(bytes: &[u8]) -> u32 {
     hasher.finalize()
 }
 
+/// A slot's CRC covers its committed seq (bytes 0..4) as well as bytes 8..used, so a copy taken
+/// while the slot was rewritten, holding the old seq next to the new entry, fails it rather than
+/// putting the new entry in the old one's place.
+fn slot_crc(slot: &[u8], used: usize) -> u32 {
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&slot[..4]);
+    hasher.update(&slot[8..used]);
+    hasher.finalize()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -423,7 +433,7 @@ mod tests {
             })
             .collect();
         files.sort();
-        assert_eq!(files.len(), 13);
+        assert_eq!(files.len(), 14);
         for path in files {
             assert_eq!(actual(read(&path)), expected(&path), "{}", path.display());
         }
@@ -497,6 +507,21 @@ mod tests {
         ] {
             assert!(read_ndjson(text.as_bytes()).is_none(), "{text}");
         }
+    }
+
+    /// The golden `stale-seq` file holds one such copy; this builds another from a writer's output:
+    /// slot 0 of the breadcrumb lane, where entry 9 replaced entry 5, with entry 5's seq.
+    #[test]
+    fn a_copy_with_an_old_seq_and_new_contents_is_dropped() {
+        let blob = std::fs::read(fixtures().join("wrapped.bsb")).unwrap();
+        let slot = u32_at(&blob, 128 + 12) as usize;
+        assert_eq!(u32_at(&blob, slot), 18);
+        let before = read_bsb(&blob).unwrap();
+        let mut torn = blob;
+        torn[slot..slot + 4].copy_from_slice(&10u32.to_le_bytes());
+        let after = read_bsb(&torn).unwrap();
+        assert_eq!(after.invalid_entries, before.invalid_entries + 1);
+        assert_eq!(after.entries.len(), before.entries.len() - 1);
     }
 
     #[test]

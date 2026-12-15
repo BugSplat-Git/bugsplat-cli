@@ -4,3 +4,15 @@
 - name: Sign macOS binaries with the hardened runtime
   if: ${{ runner.os == 'macOS' }}
   run: echo "CODESIGN_OPTIONS=runtime" >> "$GITHUB_ENV"
+# dist's template gives the signing secrets to every build job, including the Linux builds in
+# third-party containers. Only the macOS builds sign, so the others blank them before cargo,
+# its build scripts and dist run. dist ignores CODESIGN_* on hosts that are not macOS.
+- name: Keep the macOS signing secrets out of the other builds
+  if: ${{ runner.os != 'macOS' }}
+  shell: bash
+  run: |
+    {
+      echo "CODESIGN_CERTIFICATE="
+      echo "CODESIGN_CERTIFICATE_PASSWORD="
+      echo "CODESIGN_IDENTITY="
+    } >> "$GITHUB_ENV"

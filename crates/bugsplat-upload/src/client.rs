@@ -45,7 +45,7 @@ impl std::fmt::Debug for Client {
 
 // A transfer gets the usual request time plus time for its size at a floor of 16 KiB a
 // second: generous for a slow connection, and still an end for one that has stalled.
-fn transfer_timeout(size: u64) -> Duration {
+pub(crate) fn transfer_timeout(size: u64) -> Duration {
     bugsplat_core::REQUEST_TIMEOUT + Duration::from_secs(size / (16 * 1024))
 }
 
@@ -328,7 +328,7 @@ fn is_permanent_message(message: &str) -> bool {
     .any(|permanent| message.contains(permanent))
 }
 
-fn retry_after(response: &Response) -> Option<Duration> {
+pub(crate) fn retry_after(response: &Response) -> Option<Duration> {
     response
         .headers()
         .get(RETRY_AFTER)?

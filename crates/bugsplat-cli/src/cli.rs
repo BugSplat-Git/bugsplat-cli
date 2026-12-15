@@ -4,7 +4,7 @@
 use clap::{Args, Parser, Subcommand};
 
 use crate::commands::{
-    auth, completions, databases, defects, groups, reports, symbols, tool, versions,
+    auth, completions, databases, defects, feedback, groups, reports, symbols, tool, versions,
 };
 
 #[derive(Debug, Parser)]
@@ -96,12 +96,15 @@ pub enum Command {
     Logout(auth::LogoutArgs),
     /// Show who is signed in
     Whoami(auth::WhoamiArgs),
-    /// List the databases you can open
+    /// List and create databases
     #[command(subcommand)]
     Databases(databases::DatabasesCommand),
-    /// List and read crash reports
+    /// List, read and upload crash reports
     #[command(subcommand)]
     Reports(reports::ReportsCommand),
+    /// Post User Feedback reports
+    #[command(subcommand)]
+    Feedback(feedback::FeedbackCommand),
     /// List, read and update crash groups
     #[command(subcommand)]
     Groups(groups::GroupsCommand),

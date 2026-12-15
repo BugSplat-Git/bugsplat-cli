@@ -44,13 +44,15 @@ The table lists the commands in the first release.
 | Command | What it does |
 | --- | --- |
 | `bugsplat login`, `logout`, `whoami` | Sign in through your browser, sign out, and show who is signed in |
-| `bugsplat databases list` | List the databases you can open |
+| `bugsplat databases list`, `databases create <name>` | List the databases you can open, or create one. `--from <database>` copies settings from an existing database, and the new one joins its company. BugSplat may adjust the name, and the CLI prints the name it used |
 | `bugsplat reports list`, `reports get <id>`, `reports reprocess <id>` | List crash reports, show one, or ask BugSplat to process one again |
 | `bugsplat reports replay <id>` | Save a crash's replay as a page that plays offline, or with `--format frames` as its JPEG frames. `--file` reads a crash report archive on disk instead |
 | `bugsplat reports breadcrumbs <id>` | Print the breadcrumbs and log lines the app recorded before a crash, one line per entry, or with `--format json` as JSON. `--file` reads a breadcrumb file or a crash report archive on disk instead |
 | `bugsplat groups list`, `groups get <id>`, `groups set-status <id> <status>` | List crash groups, show one, or change its status |
 | `bugsplat versions list` | List application versions |
 | `bugsplat defects create`, `link`, `unlink` | File a crash group as a defect in your issue tracker, link it to a defect that already exists, or remove the link |
+| `bugsplat reports upload <file>` | Post a crash file to a database, or with `--stack-trace` an error from a stack trace in text |
+| `bugsplat feedback create` | Post a User Feedback report to a database |
 | `bugsplat tool list`, `tool call <name>` | List the tools of BugSplat's MCP server, or call one by name |
 | `bugsplat symbols list` | List the symbol files uploaded to a database |
 | `bugsplat symbols info <file>...` | Print each file's debug id, module name, and type |
@@ -68,7 +70,7 @@ These options work with every command:
 | `--database`, `-b` | `BUGSPLAT_DATABASE` | The BugSplat database to use |
 | `--client-id` | `BUGSPLAT_CLIENT_ID`, `SYMBOL_UPLOAD_CLIENT_ID` | OAuth Client ID for the database, for CI |
 | `--client-secret` | `BUGSPLAT_CLIENT_SECRET`, `SYMBOL_UPLOAD_CLIENT_SECRET` | OAuth Client Secret for the database, for CI |
-| `--api-url` | `BUGSPLAT_API_URL`, `BUGSPLAT_HOST` | Base URL of the BugSplat API. Defaults to `https://api.bugsplat.com`. |
+| `--api-url` | `BUGSPLAT_API_URL`, `BUGSPLAT_HOST` | Base URL of the BugSplat API. Defaults to `https://api.bugsplat.com`. It has to use `https://`, except for `localhost`. |
 | `--json` | | Print JSON for scripts. The default output is plain text. For the commands that read crash data, `--json` asks the server's tool for `format: "json"` and prints the document it returns. |
 | `--quiet`, `-q` | | Print only results and errors, without progress or status messages |
 | `--verbose` | | Print more detail about what the command is doing |
@@ -114,6 +116,8 @@ Set the credentials as environment variables, or pass `--client-id` and `--clien
 
 When a Client ID and Client Secret are set, the CLI uses them and ignores any stored session.
 
+Prefer the environment variable to `--client-secret`. Other users and processes on the machine can read a program's command line while it runs, and a shell can keep it in its history.
+
 On Linux, `bugsplat` verifies HTTPS connections with the CA certificates installed on the system. A minimal container image, such as `node:22-slim`, has none, and commands fail with `No CA certificates were loaded from the system`. Install the image's `ca-certificates` package first.
 
 This GitHub Actions step uploads the Windows symbols of a build. It assumes an earlier step put `bugsplat` on the `PATH`.
@@ -126,6 +130,53 @@ This GitHub Actions step uploads the Windows symbols of a build. It assumes an e
     BUGSPLAT_CLIENT_SECRET: ${{ secrets.BUGSPLAT_CLIENT_SECRET }}
   run: bugsplat symbols upload -a MyApp -v 1.0.0 -d build/Release -f "**/*.{pdb,exe,dll}"
 ```
+
+## Post reports
+
+Two commands post a report to a database from a script, a CI job or a coding agent. Neither needs a sign-in, and both take the database from `--database` or `BUGSPLAT_DATABASE`. A report holds only what the flags pass: the CLI adds no user, email, host name or environment variable.
+
+`bugsplat feedback create` posts a User Feedback report: a group, with an optional description, user, email, attributes and attached files. The group is the category the feedback is filed under, for example Bug, Friction, Configuration or Idea. A group can be narrower, such as `UX (Menus)`, `UX (Gameplay)` or `UX (Characters)`. Feedback in the same group forms one crash group, and the specifics of a report go in `--description`.
+
+```bash
+bugsplat feedback create -a my-agent -v 1.4.0 --group Friction \
+    --description "The cache key includes the build timestamp, so no run reuses the cache."
+```
+
+`bugsplat reports upload` posts a crash file for an application and version. A minidump needs no `--type`: the CLI reads the operating system recorded in it and files the report as `windows` or `crashpad`. Any other crash file needs `--type`, and the CLI checks that the file is what its type takes before it sends anything.
+
+```bash
+bugsplat reports upload crash.dmp -a MyApp -v 2.1.0
+```
+
+| `--type` | The crash file |
+| --- | --- |
+| `windows` | A minidump from a Windows application |
+| `crashpad` | A minidump from Crashpad or Breakpad, on any operating system |
+| `dotnet` | A minidump from a .NET Framework application |
+| `electron` | A minidump from an Electron application |
+| `unity` | A minidump from a Unity player on Windows |
+| `unreal` | The minidump from the crash folder of an Unreal Engine game on Windows |
+| `unreal-linux` | `CrashContext.runtime-xml` from an Unreal Engine crash folder that has no minidump, as on a Linux server |
+| `macos`, `ios` | A crash report in Apple's text format, as PLCrashReporter writes it |
+| `java` | The `.jdmp` file that the BugSplat Java SDK writes for an exception |
+| `xml` | A report in BugSplat's XML format |
+
+`--attach` adds the other files of the same crash, such as a Unity `Player.log` or the rest of an Unreal Engine crash folder:
+
+```bash
+bugsplat reports upload UEMinidump.dmp --type unreal -a MyGame -v 1.0 \
+    --attach CrashContext.runtime-xml --attach MyGame.log
+```
+
+When a report includes `CrashContext.runtime-xml`, BugSplat takes the report's attributes from that file, and `--attribute` values are not kept.
+
+With `--stack-trace <file>` and `--type javascript`, the command posts an error from the text of a JavaScript stack trace, with no crash file.
+
+```bash
+bugsplat reports upload --stack-trace error.txt --type javascript -a build-script -v 3.0.2
+```
+
+Each command prints the new report's id and its link in the web app, and `--json` prints the same as JSON. `--dry-run` prints what would be sent, including each file and its size, and sends nothing. `--help` on either command describes every flag.
 
 ## Coming from symbol-upload
 

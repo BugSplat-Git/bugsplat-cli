@@ -4,6 +4,7 @@
 use bugsplat_core::Error;
 use clap::{Args, Subcommand};
 
+use super::report_upload;
 use super::tool::{self, FILTER_HELP, ToolArguments};
 use super::{breadcrumbs, replay};
 use crate::context::Context;
@@ -23,6 +24,12 @@ pub enum ReportsCommand {
     Replay(replay::Args),
     /// Print the breadcrumbs and log lines the app recorded before a crash
     Breadcrumbs(breadcrumbs::Args),
+    /// Post a crash file, or an error from a stack trace in text
+    #[command(
+        long_about = report_upload::ABOUT,
+        after_long_help = report_upload::after_help()
+    )]
+    Upload(Box<report_upload::Args>),
 }
 
 #[derive(Debug, Args)]
@@ -140,5 +147,6 @@ pub async fn run(command: ReportsCommand, ctx: &Context) -> anyhow::Result<()> {
         }
         ReportsCommand::Replay(args) => replay::run(args, ctx).await,
         ReportsCommand::Breadcrumbs(args) => breadcrumbs::run(args, ctx).await,
+        ReportsCommand::Upload(args) => report_upload::run(*args, ctx).await,
     }
 }

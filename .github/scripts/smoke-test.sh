@@ -16,7 +16,15 @@ if command -v cygpath > /dev/null; then
 fi
 
 case $archive in
-  *.zip) unzip -q "$archive" -d "$work/archive" ;;
+  # The Windows runner images no longer ship unzip; Windows' own tar.exe (bsdtar) reads zip.
+  *.zip)
+    mkdir "$work/archive"
+    if command -v unzip > /dev/null; then
+      unzip -q "$archive" -d "$work/archive"
+    else
+      "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$archive" -C "$work/archive"
+    fi
+    ;;
   *) mkdir "$work/archive" && tar -xf "$archive" -C "$work/archive" ;;
 esac
 bin=$(find "$work/archive" -type f \( -name bugsplat -o -name bugsplat.exe \) | head -n 1)

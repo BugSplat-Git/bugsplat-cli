@@ -1,6 +1,6 @@
 //! `login`, `logout`, `whoami`. https://github.com/BugSplat-Git/bugsplat-cli/issues/3
 
-use bugsplat_auth::{Identity, LoginOptions, TokenSource};
+use bugsplat_auth::{Identity, LoginOptions, Revocation, TokenSource};
 use clap::Args;
 use serde_json::json;
 
@@ -36,13 +36,37 @@ pub async fn login(args: LoginArgs, ctx: &Context) -> anyhow::Result<()> {
 }
 
 pub async fn logout(_args: LogoutArgs, ctx: &Context) -> anyhow::Result<()> {
-    bugsplat_auth::logout(&ctx.config).await?;
+    let revocation = bugsplat_auth::logout(&ctx.config).await?;
     let api_url = ctx.config.api_url.as_str().trim_end_matches('/');
+    let warning = revocation_warning(&revocation);
+    if let Some(warning) = &warning {
+        eprintln!("warning: {warning}");
+    }
     if ctx.config.is_json() {
-        return print_json(&json!({"apiUrl": api_url, "signedOut": true}));
+        let state = match revocation {
+            Revocation::Revoked => "revoked",
+            Revocation::NotNeeded => "not-needed",
+            Revocation::Failed(_) => "failed",
+        };
+        return print_json(&json!({
+            "apiUrl": api_url,
+            "signedOut": true,
+            "revocation": state,
+            "warning": warning,
+        }));
     }
     println!("Signed out of {api_url}");
     Ok(())
+}
+
+fn revocation_warning(revocation: &Revocation) -> Option<String> {
+    match revocation {
+        Revocation::Failed(reason) => Some(format!(
+            "The session was removed from this machine, but BugSplat could not be told to end it \
+             ({reason}). The server may accept it until it expires."
+        )),
+        Revocation::Revoked | Revocation::NotNeeded => None,
+    }
 }
 
 pub async fn whoami(_args: WhoamiArgs, ctx: &Context) -> anyhow::Result<()> {
@@ -103,6 +127,16 @@ mod tests {
         let text = describe(&identity);
         assert!(text.starts_with("Client ID:  ci-client\n"), "{text}");
         assert!(text.contains("Client ID and Client Secret"), "{text}");
+    }
+
+    #[test]
+    fn warns_only_when_the_server_could_not_be_told() {
+        assert_eq!(revocation_warning(&Revocation::Revoked), None);
+        assert_eq!(revocation_warning(&Revocation::NotNeeded), None);
+        let warning = revocation_warning(&Revocation::Failed("offline".into())).unwrap();
+        assert!(warning.contains("removed from this machine"), "{warning}");
+        assert!(warning.contains("(offline)"), "{warning}");
+        assert!(warning.contains("until it expires"), "{warning}");
     }
 
     #[test]

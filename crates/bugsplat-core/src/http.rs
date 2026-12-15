@@ -14,11 +14,22 @@ pub fn http_client() -> Result<reqwest::Client> {
 
 /// As [`http_client`], for callers whose requests are all small, such as sign-in.
 pub fn http_client_with_timeout(timeout: Duration) -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
+    Ok(builder(timeout).build()?)
+}
+
+/// As [`http_client_with_timeout`], answering a redirect with the redirect itself: a POST
+/// sent on as a GET to a sign-in page must not read as the server having done it.
+pub fn http_client_without_redirects(timeout: Duration) -> Result<reqwest::Client> {
+    Ok(builder(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
+}
+
+fn builder(timeout: Duration) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
         .user_agent(concat!("bugsplat-cli/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(30))
         .timeout(timeout)
-        .build()?)
 }
 
 #[cfg(test)]

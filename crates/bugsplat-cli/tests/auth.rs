@@ -107,6 +107,29 @@ impl Sandbox {
         serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
     }
 
+    /// A session as an older CLI stored it, before it knew the revocation endpoint.
+    fn write_session(&self, session: Value) {
+        let stem: String = self
+            .api_url
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let dir = self.config_dir.path().join("sessions");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{stem}.json")),
+            serde_json::to_vec(&session).unwrap(),
+        )
+        .unwrap();
+        assert!(self.session_file().is_some());
+    }
+
     fn expire_session(&self) {
         let file = self.session_file().expect("a session file");
         let mut session = self.session();
@@ -191,6 +214,7 @@ async fn mount_oauth_server(server: &MockServer) {
             "authorization_endpoint": format!("{uri}/oauth/authorize"),
             "token_endpoint": format!("{uri}/oauth/token"),
             "registration_endpoint": format!("{uri}/oauth/register"),
+            "revocation_endpoint": format!("{uri}/oauth/revoke"),
             "code_challenge_methods_supported": ["S256"],
         })))
         .mount(server)
@@ -250,6 +274,94 @@ fn logout_without_a_session_succeeds() {
 
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(run.stdout, "Signed out of http://127.0.0.1:9\n");
+    assert!(run.stderr.is_empty(), "{}", run.stderr);
+
+    let run = sandbox.run(&["logout", "--json"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        run.json(),
+        json!({
+            "apiUrl": "http://127.0.0.1:9",
+            "signedOut": true,
+            "revocation": "not-needed",
+            "warning": null,
+        })
+    );
+}
+
+fn old_session(api_url: &str) -> Value {
+    json!({
+        "access_token": ACCESS_TOKEN,
+        "refresh_token": "refresh-old",
+        "expires_at": 4_000_000_000u64,
+        "client_id": "client-1",
+        "token_endpoint": format!("{api_url}/oauth/token"),
+        "email": "fred@example.com",
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logout_warns_when_the_server_offers_no_revocation() {
+    let server = MockServer::start().await;
+    let uri = server.uri();
+    Mock::given(method("GET"))
+        .and(path("/.well-known/oauth-protected-resource/mcp"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "resource": format!("{uri}/mcp"),
+            "authorization_servers": [uri],
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/.well-known/oauth-authorization-server"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "issuer": uri,
+            "authorization_endpoint": format!("{uri}/oauth/authorize"),
+            "token_endpoint": format!("{uri}/oauth/token"),
+        })))
+        .mount(&server)
+        .await;
+    let sandbox = Sandbox::new(&uri);
+    sandbox.write_session(old_session(&uri));
+
+    let run = sandbox.run(&["logout", "--json"]);
+
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let output = run.json();
+    assert_eq!(output["signedOut"], true);
+    assert_eq!(output["revocation"], "failed");
+    let warning = output["warning"].as_str().unwrap();
+    assert!(warning.contains("removed from this machine"), "{warning}");
+    assert!(warning.contains("does not offer"), "{warning}");
+    assert!(
+        run.stderr.contains(&format!("warning: {warning}")),
+        "{}",
+        run.stderr
+    );
+    run.assert_hides(&[ACCESS_TOKEN, "refresh-old"]);
+    assert!(sandbox.session_file().is_none());
+}
+
+#[test]
+fn logout_offline_warns_and_deletes_the_session() {
+    let sandbox = Sandbox::new("http://127.0.0.1:9");
+    let mut session = old_session("http://127.0.0.1:9");
+    session["revocation_endpoint"] = json!("http://127.0.0.1:9/oauth/revoke");
+    sandbox.write_session(session);
+
+    let run = sandbox.run(&["logout"]);
+
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout, "Signed out of http://127.0.0.1:9\n");
+    assert!(
+        run.stderr
+            .starts_with("warning: The session was removed from this machine"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("until it expires"), "{}", run.stderr);
+    run.assert_hides(&[ACCESS_TOKEN, "refresh-old"]);
+    assert!(sandbox.session_file().is_none());
 }
 
 #[test]
@@ -386,8 +498,19 @@ async fn login_whoami_refresh_and_logout_against_a_mock_server() {
     assert_eq!(session["refresh_token"], "refresh-2");
     assert_private(&sandbox.session_file().unwrap());
 
+    Mock::given(method("POST"))
+        .and(path("/oauth/revoke"))
+        .and(body_string_contains("token=refresh-2&"))
+        .and(body_string_contains("client_id=client-1"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
     let run = sandbox.run(&["logout"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout, format!("Signed out of {}\n", server.uri()));
+    assert!(run.stderr.is_empty(), "{}", run.stderr);
+    run.assert_hides(&[REFRESHED_ACCESS_TOKEN, "refresh-2"]);
     assert!(sandbox.session_file().is_none());
     assert_eq!(sandbox.run(&["whoami"]).code, Some(3));
 }

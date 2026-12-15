@@ -29,6 +29,7 @@ pub(crate) struct ServerMetadata {
     pub authorization_endpoint: String,
     pub token_endpoint: String,
     pub registration_endpoint: Option<String>,
+    pub revocation_endpoint: Option<String>,
     #[serde(default)]
     pub code_challenge_methods_supported: Vec<String>,
 }
@@ -309,6 +310,52 @@ pub(crate) async fn refresh(
             format!("Could not refresh the session: {}", body.describe(status)),
         )),
     }
+}
+
+const REVOCATION_ERRORS: &[&str] = &[
+    "invalid_request",
+    "invalid_client",
+    "unsupported_token_type",
+    "server_error",
+    "temporarily_unavailable",
+];
+
+/// RFC 7009. The server answers 200 for a token it doesn't know, so success only means
+/// the token is no longer accepted.
+pub(crate) async fn revoke(
+    http: &Client,
+    revocation_endpoint: &str,
+    client_id: &str,
+    refresh_token: &str,
+) -> Result<()> {
+    let response = http
+        .post(revocation_endpoint)
+        .form(&[
+            ("token", refresh_token),
+            ("token_type_hint", "refresh_token"),
+            ("client_id", client_id),
+        ])
+        .send()
+        .await?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    // Only the status and a standard error code: the server's own text may quote the token.
+    let code = ErrorBody::read(response)
+        .await
+        .error
+        .filter(|code| REVOCATION_ERRORS.contains(&code.as_str()));
+    Err(Error::api(
+        status.as_u16(),
+        match code {
+            Some(code) => format!(
+                "{revocation_endpoint} answered status {} ({code})",
+                status.as_u16()
+            ),
+            None => format!("{revocation_endpoint} answered status {}", status.as_u16()),
+        },
+    ))
 }
 
 #[cfg(test)]

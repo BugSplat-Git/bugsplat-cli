@@ -30,6 +30,8 @@ pub const ACCESS_TOKEN_ENV: &str = "BUGSPLAT_ACCESS_TOKEN";
 
 // Sign-in requests are small, and a refresh holds the session lock while it waits.
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+// Logout has already deleted the session by then; a server that doesn't answer only delays it.
+const REVOKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -154,9 +156,74 @@ fn present(url: &Url, options: &LoginOptions) {
     let _ = open::that_detached(url.as_str());
 }
 
-/// Deletes the stored session for `config.api_url`, if there is one.
-pub async fn logout(config: &Config) -> Result<()> {
-    Sessions::from_env(config)?.sign_out().await
+/// What `logout` told the server about the session it deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Revocation {
+    /// The server ended the session.
+    Revoked,
+    /// There was no stored session with a refresh token, so nothing for the server to end.
+    NotNeeded,
+    /// The server could not be told, so it may accept the session until it expires.
+    Failed(String),
+}
+
+/// Deletes the stored session for `config.api_url`, if there is one, then asks the server
+/// to end it. The session is deleted whatever the server answers.
+pub async fn logout(config: &Config) -> Result<Revocation> {
+    let http = bugsplat_core::http_client_without_redirects(REVOKE_TIMEOUT)?;
+    sign_out(config, &http, Sessions::from_env, REVOKE_TIMEOUT).await
+}
+
+async fn sign_out(
+    config: &Config,
+    http: &Client,
+    sessions: impl FnOnce(&Config) -> Result<Sessions>,
+    timeout: std::time::Duration,
+) -> Result<Revocation> {
+    let session = match sessions(config)?.sign_out().await? {
+        Ok(Some(session)) => session,
+        Ok(None) => return Ok(Revocation::NotNeeded),
+        Err(_) => {
+            return Ok(Revocation::Failed(
+                "the stored session could not be read".to_string(),
+            ));
+        }
+    };
+    let Some(refresh_token) = session.refresh_token.as_deref() else {
+        return Ok(Revocation::NotNeeded);
+    };
+    match tokio::time::timeout(timeout, revoke(config, http, &session, refresh_token)).await {
+        Ok(Ok(())) => Ok(Revocation::Revoked),
+        Ok(Err(e)) => Ok(Revocation::Failed(e.to_string())),
+        Err(_) => Ok(Revocation::Failed(
+            "the server did not answer in time".to_string(),
+        )),
+    }
+}
+
+async fn revoke(
+    config: &Config,
+    http: &Client,
+    session: &session::Session,
+    refresh_token: &str,
+) -> Result<()> {
+    let endpoint = match &session.revocation_endpoint {
+        Some(endpoint) => endpoint.clone(),
+        None => oauth::discover(http, config)
+            .await?
+            .server
+            .revocation_endpoint
+            .ok_or_else(|| {
+                Error::Other("the server does not offer a way to end a session".to_string())
+            })?,
+    };
+    // Sign-in over HTTPS must not end with the refresh token sent in the clear.
+    if config.api_url.scheme() == "https" && !endpoint.starts_with("https://") {
+        return Err(Error::Other(
+            "the server's sign-out address is not HTTPS".to_string(),
+        ));
+    }
+    oauth::revoke(http, &endpoint, &session.client_id, refresh_token).await
 }
 
 /// Who [`access_token`] would authenticate as, checked against the server where that

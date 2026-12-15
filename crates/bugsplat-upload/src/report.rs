@@ -211,8 +211,7 @@ impl ReportClient {
         ];
         let (path, storage) = match &report.content {
             Content::Feedback { group } => {
-                // The feedback endpoint takes the group under the name "title".
-                fields.push(("title", group.clone()));
+                fields.push(("group", group.clone()));
                 ("post/feedback/", None)
             }
             Content::JavaScriptStackTrace { .. } => ("post/js/", None),
@@ -596,7 +595,7 @@ mod tests {
                 ("database", "fred".to_string()),
                 ("appName", "my-agent".to_string()),
                 ("appVersion", "1.4.0".to_string()),
-                ("title", "Friction".to_string()),
+                ("group", "Friction".to_string()),
             ]
         );
         assert!(request.files.is_empty());
@@ -703,8 +702,8 @@ mod tests {
             "BugSplat did not take the report: Crash rejected: retired appname/version fred-a-1 (status 400)"
         );
         assert_eq!(
-            rejection(400, "Missing title POST param", None),
-            "BugSplat did not take the report: Missing title POST param (status 400)"
+            rejection(400, "Missing group POST param", None),
+            "BugSplat did not take the report: Missing group POST param (status 400)"
         );
         assert!(rejection(400, "", None).contains("Check the database name"));
         assert!(rejection(400, "", None).contains("arriving too fast"));

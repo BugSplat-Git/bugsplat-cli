@@ -221,7 +221,7 @@ async fn feedback_create_posts_what_the_flags_pass_and_prints_the_id_and_link() 
         field("database", "fred"),
         field("appName", "my-agent"),
         field("appVersion", "1.4.0"),
-        field("title", "Friction"),
+        field("group", "Friction"),
         field("description", "The cache key includes the build timestamp."),
         field("user", "build-bot"),
         field("email", "bot@example.com"),
@@ -253,7 +253,7 @@ async fn a_report_without_optional_flags_holds_no_user_or_email() {
         .skip(1)
         .filter_map(|part| part.split('"').next())
         .collect();
-    assert_eq!(names, ["database", "appName", "appVersion", "title"]);
+    assert_eq!(names, ["database", "appName", "appVersion", "group"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -284,7 +284,7 @@ async fn json_output_has_the_id_the_link_and_the_request() {
                     "database": "fred",
                     "appName": "my-agent",
                     "appVersion": "1.4.0",
-                    "title": "Friction",
+                    "group": "Friction",
                     "attributes": "{\"runner\":\"linux-arm64\"}"
                 },
                 "files": [{ "name": "build.log", "path": "build.log", "size": 15 }],
@@ -408,7 +408,7 @@ async fn a_feedback_dry_run_sends_nothing() {
              \x20 database: fred\n\
              \x20 appName: my-agent\n\
              \x20 appVersion: 1.4.0\n\
-             \x20 title: Friction\n\
+             \x20 group: Friction\n\
              Files (sent with the form):\n\
              \x20 build.log (15 bytes)\n",
             server.uri()

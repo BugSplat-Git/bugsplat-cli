@@ -248,6 +248,36 @@ fn existing_output_needs_force() {
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 7 + 2);
 }
 
+#[cfg(unix)]
+#[test]
+fn force_replaces_links_instead_of_writing_through_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("outside.txt");
+    std::fs::write(&outside, "keep").unwrap();
+    let bsr = fixture("partial-ring.bsr");
+    let args = [
+        "reports",
+        "replay",
+        "--file",
+        bsr.to_str().unwrap(),
+        "--force",
+    ];
+
+    let folder = dir.path().join("partial-ring-replay");
+    std::fs::create_dir(&folder).unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("frames.json")).unwrap();
+    let forced = run(dir.path(), &[&args[..], &["--format", "frames"]].concat());
+    assert_eq!(forced.code, 0, "{}", forced.stderr);
+    assert!(!folder.join("frames.json").is_symlink());
+
+    let page = dir.path().join("partial-ring-replay.html");
+    std::os::unix::fs::symlink(&outside, &page).unwrap();
+    let forced = run(dir.path(), &args);
+    assert_eq!(forced.code, 0, "{}", forced.stderr);
+    assert!(!page.is_symlink());
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
+}
+
 #[test]
 fn a_uecrash_is_read() {
     let dir = tempfile::tempdir().unwrap();

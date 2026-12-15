@@ -128,13 +128,17 @@ fn default_output(args: &Args) -> PathBuf {
     }
 }
 
+fn already_exists(output: &Path, what: &str) -> Error {
+    Error::Usage(format!(
+        "{} already {what}. Pass --force to replace it, or --output to write somewhere else.",
+        output.display()
+    ))
+}
+
+/// An early check, before the download; the writes enforce it again because another
+/// run can create the output in between.
 fn check_output(output: &Path, format: Format, force: bool) -> Result<(), Error> {
-    let exists = |what: &str| {
-        Error::Usage(format!(
-            "{} already {what}. Pass --force to replace it, or --output to write somewhere else.",
-            output.display()
-        ))
-    };
+    let exists = |what: &str| already_exists(output, what);
     match format {
         Format::Html if output.is_dir() => Err(Error::Usage(format!(
             "{} is a folder; --output names the page to write.",
@@ -296,7 +300,7 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
     };
     let data = html::export_data(&replay, &title, now_micros());
     match args.format {
-        Format::Html => write_file(output, html::page(&data).as_bytes())?,
+        Format::Html => write_file(output, html::page(&data).as_bytes(), args.force)?,
         Format::Frames => write_frame_folder(&replay, &data, output, args.force)?,
     }
 
@@ -323,11 +327,44 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
     Ok(())
 }
 
-fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
+/// Writes a temporary file beside `path` and renames it into place, so the page appears
+/// whole, `--force` replaces a link at `path` instead of writing through it, and without
+/// `--force` the rename fails if the page appeared since `check_output`.
+fn write_file(path: &Path, bytes: &[u8], force: bool) -> anyhow::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    if force {
+        file.persist(path)?;
+    } else {
+        file.persist_noclobber(path).map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                anyhow::Error::from(already_exists(path, "exists"))
+            } else {
+                error.error.into()
+            }
+        })?;
     }
-    fs::write(path, bytes)
+    Ok(())
+}
+
+/// Fails rather than replace anything already at `path`, a link included.
+fn create_new(path: &Path) -> anyhow::Result<fs::File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                already_exists(path, "exists").into()
+            } else {
+                error.into()
+            }
+        })
 }
 
 fn now_micros() -> i64 {
@@ -350,11 +387,15 @@ fn write_frame_folder(
             let name = entry.file_name().to_string_lossy().into_owned();
             let ours =
                 name == "frames.json" || (name.starts_with("frame-") && name.ends_with(".jpg"));
-            if ours && entry.file_type()?.is_file() {
+            let kind = entry.file_type()?;
+            if ours && (kind.is_file() || kind.is_symlink()) {
                 fs::remove_file(entry.path())?;
             }
         }
     }
+    // Creating frames.json first claims the folder, so a second run writing to it at
+    // the same time stops here instead of mixing its frames in.
+    let mut manifest = create_new(&output.join("frames.json"))?;
     let mut files = Vec::new();
     for (index, (frame, described)) in replay
         .frames
@@ -363,12 +404,10 @@ fn write_frame_folder(
         .enumerate()
     {
         let file = html::frame_file_name(index, described);
-        fs::write(output.join(&file), frame.data)?;
+        create_new(&output.join(&file))?.write_all(frame.data)?;
         files.push(file);
     }
-    fs::write(
-        output.join("frames.json"),
-        serde_json::to_string_pretty(&html::frames_json(data, &files))?,
-    )?;
+    manifest
+        .write_all(serde_json::to_string_pretty(&html::frames_json(data, &files))?.as_bytes())?;
     Ok(())
 }

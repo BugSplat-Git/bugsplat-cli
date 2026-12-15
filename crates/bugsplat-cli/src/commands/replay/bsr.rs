@@ -6,6 +6,9 @@ const MAGIC: &[u8; 8] = b"BSREPLAY";
 const HEADER_SIZE: usize = 128;
 const MAX_SLOTS: u32 = 120;
 const MAX_SLOT_CAPACITY: u32 = 1024 * 1024;
+/// The largest replay worth loading: every slot at its largest, plus 1 MiB for the
+/// header and slot directory, which take 4 KiB in the SDKs' rings.
+pub const MAX_FILE_SIZE: u64 = MAX_SLOTS as u64 * MAX_SLOT_CAPACITY as u64 + 1024 * 1024;
 const MIN_ENTRY_SIZE: u32 = 32;
 
 pub const CONTENT_TYPE_JPEG: u32 = 1;

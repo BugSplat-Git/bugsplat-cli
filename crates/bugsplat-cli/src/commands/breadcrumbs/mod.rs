@@ -156,13 +156,8 @@ fn found_in(files: archive::ReplayFiles) -> Option<Found> {
         .bsr
         .as_deref()
         .and_then(bsr::read)
-        .and_then(|replay| {
-            replay
-                .frames
-                .iter()
-                .map(|frame| frame.capture_time_micros)
-                .max()
-        })
+        // The replay export ends on the last frame in sequence order, even if the clock moved back.
+        .and_then(|replay| replay.frames.last().map(|frame| frame.capture_time_micros))
         .map(|micros| micros as f64 / 1000.0);
     let (file, bytes) = files.breadcrumbs?;
     Some(Found {

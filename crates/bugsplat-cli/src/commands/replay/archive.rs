@@ -275,9 +275,9 @@ fn read_ue_container(mut input: impl Read, purpose: Purpose) -> Result<ReplayFil
             Some(kind) => {
                 let bytes = match read_limited(&mut body, kind.limit(), &name) {
                     Ok(bytes) => bytes,
+                    // A body that can't be read past is the end of what can be collected, not an error.
                     Err(_) if !purpose.requires(&kind) => {
-                        io::copy(&mut body, &mut io::sink())?;
-                        if body.limit() > 0 {
+                        if io::copy(&mut body, &mut io::sink()).is_err() || body.limit() > 0 {
                             break;
                         }
                         continue;
@@ -489,6 +489,27 @@ pub(crate) mod tests {
             Some(b"BSCRUMBS...".to_vec())
         );
         assert!(read(file.path(), Kind::Zip, Purpose::Replay).is_err());
+    }
+
+    #[test]
+    fn breadcrumbs_survive_a_replay_that_cannot_be_decompressed() {
+        let replay = vec![7u8; bsr::MAX_FILE_SIZE as usize + 1];
+        let container = ue_container(
+            &[
+                ("bugsplat-breadcrumbs.bsb", b"BSCRUMBS..."),
+                ("bugsplat-replay.bsr", &replay),
+            ],
+            true,
+        );
+        let mut compressed = zlib(&container);
+        let checksum = compressed.len() - 4;
+        compressed[checksum..].copy_from_slice(&[0, 0, 0, 0]);
+        let files = breadcrumbs_uecrash(compressed);
+        assert!(files.bsr.is_none());
+        assert_eq!(
+            files.breadcrumbs.map(|(_, bytes)| bytes),
+            Some(b"BSCRUMBS...".to_vec())
+        );
     }
 
     #[test]

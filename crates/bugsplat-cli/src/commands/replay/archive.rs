@@ -493,7 +493,7 @@ pub(crate) mod tests {
 
     #[test]
     fn breadcrumbs_skip_an_oversized_replay() {
-        let replay = vec![0u8; MAX_BSR as usize + 1];
+        let replay = vec![0u8; bsr::MAX_FILE_SIZE as usize + 1];
         let container = ue_container(
             &[
                 ("bugsplat-replay.bsr", &replay),

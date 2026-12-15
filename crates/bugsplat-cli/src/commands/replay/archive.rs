@@ -10,12 +10,13 @@ use std::path::Path;
 use bugsplat_core::Error;
 use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
 
+use super::bsr;
+
 pub const BSR_NAME: &str = "bugsplat-replay.bsr";
 pub const MANIFEST_NAME: &str = "bugsplat-replay.json";
 pub const BSB_NAME: &str = "bugsplat-breadcrumbs.bsb";
 pub const BREADCRUMBS_NDJSON_NAME: &str = "bugsplat-breadcrumbs.ndjson";
 
-const MAX_BSR: u64 = 16 * 1024 * 1024;
 const MAX_MANIFEST: u64 = 1024 * 1024;
 const MAX_SEGMENT: u64 = 64 * 1024 * 1024;
 const MAX_SEGMENTS: usize = 8;
@@ -75,7 +76,7 @@ impl Wanted {
 
     fn limit(&self) -> u64 {
         match self {
-            Self::Bsr => MAX_BSR,
+            Self::Bsr => bsr::MAX_FILE_SIZE,
             Self::Manifest => MAX_MANIFEST,
             Self::Segment => MAX_SEGMENT,
             Self::LegacyFrame => 0,
@@ -135,7 +136,11 @@ pub fn sniff(path: &Path) -> io::Result<Kind> {
 pub fn read(path: &Path, kind: Kind, purpose: Purpose) -> Result<ReplayFiles, Error> {
     match kind {
         Kind::Bsr => Ok(ReplayFiles {
-            bsr: Some(read_limited(File::open(path)?, MAX_BSR, BSR_NAME)?),
+            bsr: Some(read_limited(
+                File::open(path)?,
+                bsr::MAX_FILE_SIZE,
+                BSR_NAME,
+            )?),
             ..ReplayFiles::default()
         }),
         Kind::Zip => read_zip(path, purpose),
@@ -520,6 +525,12 @@ pub(crate) mod tests {
         ));
         assert!(Wanted::of("bugsplat-replay-.rrweb.ndjson").is_none());
         assert!(Wanted::of("bugsplat-replay.bsr.txt").is_none());
+    }
+
+    #[test]
+    fn the_bsr_limit_fits_the_largest_ring_the_reader_accepts() {
+        let largest = 120 * 1024 * 1024 + 4096;
+        assert!(Wanted::Bsr.limit() >= largest);
     }
 
     #[test]

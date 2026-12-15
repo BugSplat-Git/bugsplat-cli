@@ -12,13 +12,24 @@ const VIEWER: &str = include_str!("viewer.html");
 const PLACEHOLDER: &str = "__BUGSPLAT_REPLAY_DATA__";
 const DEFAULT_INTERVAL_MS: u32 = 1000;
 
+/// Whether every frame has a capture time; without one the frames have no times at all.
+pub fn has_times(replay: &Replay) -> bool {
+    replay.frames.iter().all(|f| f.capture_time_micros > 0)
+}
+
 /// The viewer's data: `version`, `kind`, `title`, `sdk`, `intervalMs`, `width`, `height`,
-/// `generatedAt`, and `frames` of `{mime, data, offsetMs, capturedAt}`, oldest first.
-pub fn export_data(replay: &Replay, title: &str, generated_at_micros: i64) -> Value {
+/// `generatedAt`, and `frames` of `{mime, data, offsetMs, capturedAt}`, oldest first. Without
+/// `embed_frames` the frames have no `mime` or `data`, for `frames_json`.
+pub fn export_data(
+    replay: &Replay,
+    title: &str,
+    generated_at_micros: i64,
+    embed_frames: bool,
+) -> Value {
     let header = &replay.header;
     let last = replay.frames.last();
     let last_time = last.map_or(0, |f| f.capture_time_micros);
-    let has_times = replay.frames.iter().all(|f| f.capture_time_micros > 0);
+    let has_times = has_times(replay);
     let or_null = |value: u16| {
         if value == 0 {
             Value::Null
@@ -41,12 +52,16 @@ pub fn export_data(replay: &Replay, title: &str, generated_at_micros: i64) -> Va
             } else {
                 (Value::Null, Value::Null)
             };
-            json!({
-                "mime": "image/jpeg",
-                "data": base64::engine::general_purpose::STANDARD.encode(frame.data),
-                "offsetMs": offset,
-                "capturedAt": captured,
-            })
+            if embed_frames {
+                json!({
+                    "mime": "image/jpeg",
+                    "data": base64::engine::general_purpose::STANDARD.encode(frame.data),
+                    "offsetMs": offset,
+                    "capturedAt": captured,
+                })
+            } else {
+                json!({ "offsetMs": offset, "capturedAt": captured })
+            }
         })
         .collect();
     json!({
@@ -119,9 +134,11 @@ mod tests {
         for name in ["wrapped-ring", "torn-slot"] {
             let blob = fixture(&format!("{name}.bsr"));
             let replay = super::super::bsr::read(&blob).unwrap();
-            let data = export_data(&replay, "Replay for crash 42", GENERATED_AT);
+            let data = export_data(&replay, "Replay for crash 42", GENERATED_AT, true);
             let expected = String::from_utf8(fixture(&format!("{name}.web-export.html"))).unwrap();
             assert!(page(&data) == expected, "{name}: page differs");
+
+            let data = export_data(&replay, "Replay for crash 42", GENERATED_AT, false);
 
             let files: Vec<String> = data["frames"]
                 .as_array()
@@ -162,7 +179,7 @@ mod tests {
         let mut replay = super::super::bsr::read(&blob).unwrap();
         replay.frames[0].capture_time_micros = 0;
         replay.header.sdk.clear();
-        let data = export_data(&replay, "t", 0);
+        let data = export_data(&replay, "t", 0, true);
         assert_eq!(data["sdk"], Value::Null);
         assert_eq!(data["frames"][1]["offsetMs"], Value::Null);
         assert_eq!(data["frames"][1]["capturedAt"], Value::Null);

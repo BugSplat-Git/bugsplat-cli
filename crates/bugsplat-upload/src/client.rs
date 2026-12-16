@@ -121,8 +121,10 @@ impl Client {
     ) -> Result<reqwest::Result<Response>> {
         const RETRIES: u32 = 3;
         let mut retries = 0;
+        // Kept through the waits: another worker may replace the shared token meanwhile, and
+        // that one could be too new to accept.
+        let mut token = self.token().await?;
         loop {
-            let token = self.token().await?;
             let response = build(&token).send().await;
             let unauthorized = response
                 .as_ref()
@@ -137,8 +139,7 @@ impl Client {
             retries += 1;
             if retries == RETRIES {
                 (refused.discard)(&token);
-                // Asked for before the wait, so the new token is not itself too new to accept.
-                self.token().await?;
+                token = self.token().await?;
             }
             tokio::time::sleep(delay).await;
         }

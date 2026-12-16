@@ -382,7 +382,7 @@ pub(crate) async fn call_for_json(
     client.close().await;
     let result = result?;
     if result.is_error {
-        return Err(Error::api(None, result.text).into());
+        return Err(tool_error(result).into());
     }
     Ok(json_output(result, true))
 }
@@ -422,17 +422,21 @@ async fn call_with(
 
 fn print_result(ctx: &Context, result: ToolResult, asked_for_json: bool) -> anyhow::Result<()> {
     if result.is_error {
-        let message = if result.text.is_empty() {
-            "The tool failed without a message.".to_string()
-        } else {
-            result.text
-        };
-        return Err(Error::api(None, message).into());
+        return Err(tool_error(result).into());
     }
     if ctx.config.is_json() {
         return print_json(&json_output(result, asked_for_json));
     }
     print_text(&result.text)
+}
+
+fn tool_error(result: ToolResult) -> Error {
+    let message = if result.text.is_empty() {
+        "The tool failed without a message.".to_string()
+    } else {
+        result.text
+    };
+    Error::api(None, message)
 }
 
 fn json_output(result: ToolResult, asked_for_json: bool) -> Value {
@@ -609,6 +613,23 @@ mod tests {
             ["integer", "object"]
         );
         assert!(schema_types(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_tool_error_is_never_blank() {
+        let failed = |text: &str| ToolResult {
+            text: text.into(),
+            structured: None,
+            is_error: true,
+            raw: Value::Null,
+        };
+        let blank = tool_error(failed("")).to_string();
+        assert!(
+            blank.contains("The tool failed without a message."),
+            "{blank}"
+        );
+        let named = tool_error(failed("No such report")).to_string();
+        assert!(named.contains("No such report"), "{named}");
     }
 
     #[test]

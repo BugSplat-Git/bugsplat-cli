@@ -15,8 +15,11 @@ use wiremock::matchers::{body_string_contains, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::session::{Session, Sessions, now};
+use crate::store::TokenStore;
 use crate::store::testing::MemoryStore;
-use crate::{AccessToken, Identity, TokenSource, identify, jwt, login, oauth, resolve};
+use crate::{
+    AccessToken, Identity, Revocation, TokenSource, identify, jwt, login, oauth, resolve, sign_out,
+};
 
 struct Fixture {
     server: MockServer,
@@ -117,6 +120,11 @@ impl Fixture {
     }
 
     async fn mount_discovery(&self) {
+        self.mount_discovery_offering(Some(self.uri("/oauth/revoke")))
+            .await;
+    }
+
+    async fn mount_discovery_offering(&self, revocation_endpoint: Option<String>) {
         Mock::given(method("GET"))
             .and(path("/.well-known/oauth-protected-resource/mcp"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -132,6 +140,7 @@ impl Fixture {
                 "authorization_endpoint": self.uri("/oauth/authorize"),
                 "token_endpoint": self.uri("/oauth/token"),
                 "registration_endpoint": self.uri("/oauth/register"),
+                "revocation_endpoint": revocation_endpoint,
                 "code_challenge_methods_supported": ["S256"],
             })))
             .mount(&self.server)
@@ -233,6 +242,16 @@ impl Fixture {
     }
 
     async fn store(&self, access_token: &str, expires_in: i64) {
+        self.store_revocable_at(access_token, expires_in, Some(self.uri("/oauth/revoke")))
+            .await;
+    }
+
+    async fn store_revocable_at(
+        &self,
+        access_token: &str,
+        expires_in: i64,
+        revocation_endpoint: Option<String>,
+    ) {
         let session = Session {
             access_token: access_token.into(),
             refresh_token: Some("refresh-1".into()),
@@ -240,8 +259,21 @@ impl Fixture {
             client_id: "client-1".into(),
             token_endpoint: self.uri("/oauth/token"),
             email: Some("fred@example.com".into()),
+            revocation_endpoint,
         };
         self.sessions.save(session).await.unwrap();
+    }
+
+    async fn sign_out(&self, timeout: Duration) -> Result<Revocation> {
+        sign_out(&self.config, &self.http, self.open_sessions(), timeout).await
+    }
+
+    fn revoke_request(&self, refresh_token: &str) -> wiremock::MockBuilder {
+        Mock::given(method("POST"))
+            .and(path("/oauth/revoke"))
+            .and(body_string_contains(format!("token={refresh_token}&")))
+            .and(body_string_contains("token_type_hint=refresh_token"))
+            .and(body_string_contains("client_id=client-1"))
     }
 
     async fn stored(&self) -> Option<Session> {
@@ -372,6 +404,10 @@ async fn login_registers_exchanges_the_code_with_pkce_and_stores_the_session() {
     assert_eq!(stored.refresh_token.as_deref(), Some("refresh-1"));
     assert_eq!(stored.client_id, "client-1");
     assert_eq!(stored.token_endpoint, fixture.uri("/oauth/token"));
+    assert_eq!(
+        stored.revocation_endpoint,
+        Some(fixture.uri("/oauth/revoke"))
+    );
     assert!(stored.expires_at > now() + 3500);
     assert_eq!(fixture.sessions.client_id().as_deref(), Some("client-1"));
 
@@ -650,6 +686,30 @@ async fn client_credentials_are_exchanged_once_for_a_token() {
 }
 
 #[tokio::test]
+async fn a_discarded_token_is_exchanged_for_again_once() {
+    let fixture = Fixture::new().await.with_client_credentials();
+    for token in ["refused", "fresh"] {
+        Mock::given(method("POST"))
+            .and(path("/oauth2/authorize"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "expires_in": 86400,
+                "access_token": token,
+            })))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+    }
+    assert_eq!(fixture.access_token(None).await.unwrap().secret, "refused");
+
+    // The second call is another worker whose request was refused at the same time.
+    for _ in 0..2 {
+        crate::discard_client_token("refused");
+        assert_eq!(fixture.access_token(None).await.unwrap().secret, "fresh");
+    }
+}
+
+#[tokio::test]
 async fn rejected_client_credentials_fail_without_naming_the_secret() {
     let fixture = Fixture::new().await.with_client_credentials();
     Mock::given(method("POST"))
@@ -842,7 +902,9 @@ async fn the_email_comes_from_the_token_response_or_the_access_token() {
         email: Some("fred@example.com".into()),
     };
     assert_eq!(
-        Session::new(named, "client", "endpoint").email.as_deref(),
+        Session::new(named, "client", "endpoint", None)
+            .email
+            .as_deref(),
         Some("fred@example.com")
     );
 
@@ -853,7 +915,7 @@ async fn the_email_comes_from_the_token_response_or_the_access_token() {
         email: None,
     };
     assert_eq!(
-        Session::new(from_token, "client", "endpoint")
+        Session::new(from_token, "client", "endpoint", None)
             .email
             .as_deref(),
         Some("wilma@example.com")
@@ -865,7 +927,10 @@ async fn the_email_comes_from_the_token_response_or_the_access_token() {
         expires_in: Some(3600),
         email: None,
     };
-    assert_eq!(Session::new(unnamed, "client", "endpoint").email, None);
+    assert_eq!(
+        Session::new(unnamed, "client", "endpoint", None).email,
+        None
+    );
 }
 
 #[tokio::test]
@@ -884,6 +949,7 @@ async fn a_sign_in_during_a_refresh_is_the_session_that_stays() {
         client_id: "client-1".into(),
         token_endpoint: fixture.uri("/oauth/token"),
         email: Some("wilma@example.com".into()),
+        revocation_endpoint: None,
     };
 
     let sign_in = async {
@@ -917,7 +983,7 @@ async fn logout_during_a_refresh_leaves_no_session() {
     let (token, signed_out) = tokio::join!(fixture.access_token(None), sign_out);
 
     assert_eq!(token.unwrap().secret, "access-2");
-    signed_out.unwrap();
+    signed_out.unwrap().unwrap();
     assert!(fixture.stored().await.is_none());
 }
 
@@ -966,6 +1032,285 @@ async fn logout_deletes_the_session() {
     ));
 }
 
+const LOGOUT_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn assert_hides_tokens(revocation: &Revocation) {
+    let text = format!("{revocation:?}");
+    for token in ["access-1", "refresh-1", "refresh-2"] {
+        assert!(!text.contains(token), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn logout_revokes_the_refresh_token_and_deletes_the_session() {
+    let fixture = Fixture::new().await;
+    fixture.store("access-1", 3600).await;
+    fixture
+        .revoke_request("refresh-1")
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+
+    let revocation = fixture.sign_out(LOGOUT_TIMEOUT).await.unwrap();
+
+    assert_eq!(revocation, Revocation::Revoked);
+    assert!(fixture.stored().await.is_none());
+}
+
+#[tokio::test]
+async fn logout_during_a_refresh_revokes_the_rotated_token() {
+    let fixture = Fixture::new().await;
+    fixture.store("access-1", -10).await;
+    fixture
+        .refresh_request("refresh-1")
+        .respond_with(rotated_tokens().set_delay(Duration::from_millis(300)))
+        .mount(&fixture.server)
+        .await;
+    fixture
+        .revoke_request("refresh-2")
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+
+    let sign_out = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        fixture.sign_out(LOGOUT_TIMEOUT).await
+    };
+    let (token, revocation) = tokio::join!(fixture.access_token(None), sign_out);
+
+    assert_eq!(token.unwrap().secret, "access-2");
+    assert_eq!(revocation.unwrap(), Revocation::Revoked);
+    assert!(fixture.stored().await.is_none());
+}
+
+#[tokio::test]
+async fn logout_deletes_the_session_when_the_server_refuses_to_revoke() {
+    let fixture = Fixture::new().await;
+    fixture.store("access-1", 3600).await;
+    fixture
+        .revoke_request("refresh-1")
+        .respond_with(ResponseTemplate::new(503).set_body_json(json!({
+            "error": "temporarily_unavailable",
+        })))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+
+    let revocation = fixture.sign_out(LOGOUT_TIMEOUT).await.unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("temporarily_unavailable"), "{reason}");
+    assert_hides_tokens(&revocation);
+    assert!(fixture.stored().await.is_none());
+}
+
+#[tokio::test]
+async fn logout_does_not_repeat_what_the_server_says_about_the_token() {
+    let fixture = Fixture::new().await;
+    fixture.store("access-1", 3600).await;
+    fixture
+        .revoke_request("refresh-1")
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_token refresh-1",
+            "error_description": "Invalid token refresh-1",
+            "message": "refresh-1",
+        })))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+
+    let revocation = fixture.sign_out(LOGOUT_TIMEOUT).await.unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("status 400"), "{reason}");
+    assert_hides_tokens(&revocation);
+}
+
+#[tokio::test]
+async fn logout_counts_a_redirect_as_not_revoked() {
+    let fixture = Fixture::new().await;
+    fixture.store("access-1", 3600).await;
+    fixture
+        .revoke_request("refresh-1")
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", fixture.uri("/login")))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(path("/login"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&fixture.server)
+        .await;
+    let http = bugsplat_core::http_client_without_redirects(LOGOUT_TIMEOUT).unwrap();
+
+    let revocation = sign_out(
+        &fixture.config,
+        &http,
+        fixture.open_sessions(),
+        LOGOUT_TIMEOUT,
+    )
+    .await
+    .unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("status 302"), "{reason}");
+    assert!(fixture.stored().await.is_none());
+}
+
+#[tokio::test]
+async fn logout_deletes_a_session_it_cannot_read() {
+    let fixture = Fixture::new().await;
+    let store = Arc::new(crate::store::testing::UnreadableStore::default());
+    let sessions = Sessions {
+        api_url: crate::api_url(&fixture.config),
+        config_dir: fixture._dir.path().to_path_buf(),
+        store: store.clone(),
+    };
+    sessions
+        .save(Session {
+            access_token: "access-1".into(),
+            refresh_token: Some("refresh-1".into()),
+            expires_at: now() + 3600,
+            client_id: "client-1".into(),
+            token_endpoint: fixture.uri("/oauth/token"),
+            email: None,
+            revocation_endpoint: Some(fixture.uri("/oauth/revoke")),
+        })
+        .await
+        .unwrap();
+
+    let revocation = sign_out(
+        &fixture.config,
+        &fixture.http,
+        |_| Ok(sessions),
+        LOGOUT_TIMEOUT,
+    )
+    .await
+    .unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("could not be read"), "{reason}");
+    assert!(
+        store
+            .0
+            .load(&crate::api_url(&fixture.config))
+            .unwrap()
+            .is_none()
+    );
+    assert!(fixture.server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn logout_does_not_wait_long_for_the_server() {
+    let fixture = Fixture::new().await;
+    fixture.store("access-1", 3600).await;
+    fixture
+        .revoke_request("refresh-1")
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+        .mount(&fixture.server)
+        .await;
+
+    let started = std::time::Instant::now();
+    let revocation = fixture.sign_out(Duration::from_millis(200)).await.unwrap();
+
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(
+        matches!(revocation, Revocation::Failed(_)),
+        "{revocation:?}"
+    );
+    assert!(fixture.stored().await.is_none());
+}
+
+#[tokio::test]
+async fn logout_offline_deletes_the_session() {
+    let fixture = Fixture::new().await;
+    fixture
+        .store_revocable_at(
+            "access-1",
+            3600,
+            Some("http://127.0.0.1:9/oauth/revoke".into()),
+        )
+        .await;
+
+    let revocation = fixture.sign_out(LOGOUT_TIMEOUT).await.unwrap();
+
+    assert!(
+        matches!(revocation, Revocation::Failed(_)),
+        "{revocation:?}"
+    );
+    assert_hides_tokens(&revocation);
+    assert!(fixture.stored().await.is_none());
+}
+
+#[tokio::test]
+async fn logout_of_an_older_session_finds_the_endpoint_by_discovery() {
+    let fixture = Fixture::new().await;
+    fixture.store_revocable_at("access-1", 3600, None).await;
+    fixture.mount_discovery().await;
+    fixture
+        .revoke_request("refresh-1")
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+
+    let revocation = fixture.sign_out(LOGOUT_TIMEOUT).await.unwrap();
+
+    assert_eq!(revocation, Revocation::Revoked);
+    assert!(fixture.stored().await.is_none());
+}
+
+#[tokio::test]
+async fn logout_deletes_the_session_when_the_server_offers_no_revocation() {
+    let fixture = Fixture::new().await;
+    fixture.store_revocable_at("access-1", 3600, None).await;
+    fixture.mount_discovery_offering(None).await;
+
+    let revocation = fixture.sign_out(LOGOUT_TIMEOUT).await.unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("does not offer"), "{reason}");
+    assert!(fixture.stored().await.is_none());
+}
+
+#[tokio::test]
+async fn logout_without_a_session_asks_the_server_nothing() {
+    let fixture = Fixture::new().await;
+
+    let revocation = fixture.sign_out(LOGOUT_TIMEOUT).await.unwrap();
+
+    assert_eq!(revocation, Revocation::NotNeeded);
+    assert!(fixture.server.received_requests().await.unwrap().is_empty());
+}
+
+#[test]
+fn a_session_stored_by_an_older_cli_still_loads() {
+    let session: Session = serde_json::from_value(json!({
+        "access_token": "access-1",
+        "refresh_token": "refresh-1",
+        "expires_at": 0,
+        "client_id": "client-1",
+        "token_endpoint": "https://example.com/oauth/token",
+        "email": null,
+    }))
+    .unwrap();
+
+    assert_eq!(session.revocation_endpoint, None);
+    assert_eq!(session.refresh_token.as_deref(), Some("refresh-1"));
+}
+
 #[test]
 fn debug_hides_tokens() {
     let token = AccessToken {
@@ -981,6 +1326,7 @@ fn debug_hides_tokens() {
         client_id: "client".into(),
         token_endpoint: "endpoint".into(),
         email: None,
+        revocation_endpoint: None,
     };
     let debug = format!("{session:?}");
     assert!(
@@ -1006,4 +1352,68 @@ fn identity_serializes_for_json_output() {
             "clientId": "ci-client",
         })
     );
+}
+
+#[tokio::test]
+async fn logout_deletes_a_session_it_cannot_decode() {
+    let fixture = Fixture::new().await;
+    let file = crate::store::FileStore::new(fixture._dir.path());
+    let api_url = crate::api_url(&fixture.config);
+    let stored = file.path(&api_url);
+    crate::store::create_private_dir(stored.parent().unwrap()).unwrap();
+    std::fs::write(&stored, b"{not json").unwrap();
+    let sessions = Sessions {
+        api_url,
+        config_dir: fixture._dir.path().to_path_buf(),
+        store: Arc::new(file),
+    };
+
+    let revocation = sign_out(
+        &fixture.config,
+        &fixture.http,
+        |_| Ok(sessions),
+        LOGOUT_TIMEOUT,
+    )
+    .await
+    .unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("could not be read"), "{reason}");
+    assert!(!stored.exists());
+    assert!(fixture.server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn logout_over_https_does_not_send_the_token_to_an_http_address() {
+    let fixture = Fixture::new().await;
+    let config = Config::new(Some("https://api.example.com")).unwrap();
+    let sessions = Sessions {
+        api_url: crate::api_url(&config),
+        config_dir: fixture._dir.path().to_path_buf(),
+        store: Arc::new(MemoryStore::default()),
+    };
+    sessions
+        .save(Session {
+            access_token: "access-1".into(),
+            refresh_token: Some("refresh-1".into()),
+            expires_at: now() + 3600,
+            client_id: "client-1".into(),
+            token_endpoint: "https://api.example.com/oauth/token".into(),
+            email: None,
+            revocation_endpoint: Some(fixture.uri("/oauth/revoke")),
+        })
+        .await
+        .unwrap();
+
+    let revocation = sign_out(&config, &fixture.http, |_| Ok(sessions), LOGOUT_TIMEOUT)
+        .await
+        .unwrap();
+
+    let Revocation::Failed(reason) = &revocation else {
+        panic!("{revocation:?}");
+    };
+    assert!(reason.contains("not HTTPS"), "{reason}");
+    assert!(fixture.server.received_requests().await.unwrap().is_empty());
 }

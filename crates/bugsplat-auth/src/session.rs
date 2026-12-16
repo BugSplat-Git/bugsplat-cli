@@ -25,6 +25,9 @@ pub(crate) struct Session {
     pub client_id: String,
     pub token_endpoint: String,
     pub email: Option<String>,
+    /// Absent from sessions stored before the CLI revoked them at logout.
+    #[serde(default)]
+    pub revocation_endpoint: Option<String>,
 }
 
 // Not derived: the tokens must never be printed.
@@ -37,6 +40,7 @@ impl std::fmt::Debug for Session {
             .field("client_id", &self.client_id)
             .field("token_endpoint", &self.token_endpoint)
             .field("email", &self.email)
+            .field("revocation_endpoint", &self.revocation_endpoint)
             .finish()
     }
 }
@@ -48,7 +52,12 @@ pub(crate) fn now() -> u64 {
 }
 
 impl Session {
-    pub(crate) fn new(tokens: TokenResponse, client_id: &str, token_endpoint: &str) -> Self {
+    pub(crate) fn new(
+        tokens: TokenResponse,
+        client_id: &str,
+        token_endpoint: &str,
+        revocation_endpoint: Option<&str>,
+    ) -> Self {
         let email = tokens.email.or_else(|| jwt::email(&tokens.access_token));
         Self {
             expires_at: now() + tokens.expires_in.unwrap_or(DEFAULT_LIFETIME_SECS),
@@ -57,11 +66,17 @@ impl Session {
             client_id: client_id.to_string(),
             token_endpoint: token_endpoint.to_string(),
             email,
+            revocation_endpoint: revocation_endpoint.map(str::to_string),
         }
     }
 
     fn refreshed(self, tokens: TokenResponse) -> Self {
-        let mut next = Self::new(tokens, &self.client_id, &self.token_endpoint);
+        let mut next = Self::new(
+            tokens,
+            &self.client_id,
+            &self.token_endpoint,
+            self.revocation_endpoint.as_deref(),
+        );
         next.refresh_token = next.refresh_token.or(self.refresh_token);
         next.email = next.email.or(self.email);
         next
@@ -110,6 +125,11 @@ impl Sessions {
         blocking(move || store.load(&api_url)).await
     }
 
+    async fn load_strict(&self) -> Result<Option<Session>> {
+        let (store, api_url) = (self.store.clone(), self.api_url.clone());
+        blocking(move || store.load_strict(&api_url)).await
+    }
+
     pub(crate) async fn save(&self, session: Session) -> Result<()> {
         let (store, api_url) = (self.store.clone(), self.api_url.clone());
         blocking(move || store.save(&api_url, &session)).await
@@ -128,10 +148,15 @@ impl Sessions {
     }
 
     /// Deletes the session while holding the refresh lock, so a refresh that is in flight
-    /// can't store a new session after sign-out has returned.
-    pub(crate) async fn sign_out(&self) -> Result<()> {
+    /// can't store a new session after sign-out has returned, and returns it: its refresh
+    /// token is the newest one, since a refresh holds the lock until it has stored its own.
+    /// The inner error is a session that could not be read or decoded; it is deleted all
+    /// the same.
+    pub(crate) async fn sign_out(&self) -> Result<Result<Option<Session>>> {
         let _lock = self.lock().await?;
-        self.delete().await
+        let session = self.load_strict().await;
+        self.delete().await?;
+        Ok(session)
     }
 
     pub(crate) fn client_id(&self) -> Option<String> {

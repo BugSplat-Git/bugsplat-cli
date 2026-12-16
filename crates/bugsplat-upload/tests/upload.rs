@@ -979,6 +979,122 @@ async fn a_token_provider_is_asked_for_a_token_before_every_request() {
     );
 }
 
+/// A client whose token is `token-1` until the server's refusals make it ask for `token-2`.
+fn renewing_client(server: &MockServer) -> Client {
+    let current = Arc::new(Mutex::new(1));
+    let next = current.clone();
+    let provider: TokenProvider = Arc::new(move || {
+        let token = format!("token-{}", current.lock().unwrap());
+        Box::pin(async move { Ok(token) })
+    });
+    Client::with_token_provider(
+        reqwest::Client::new(),
+        &Config::new(Some(&server.uri())).unwrap(),
+        provider,
+    )
+    .retry_refused_tokens(
+        Duration::from_millis(1),
+        Arc::new(move |token| {
+            assert_eq!(token, "token-1");
+            *next.lock().unwrap() = 2;
+        }),
+    )
+}
+
+async fn refuse_upload_urls(server: &MockServer, times: u64) {
+    Mock::given(method("POST"))
+        .and(path("/symsrv/uploadUrl"))
+        .respond_with(ResponseTemplate::new(401))
+        .up_to_n_times(times)
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+async fn tokens_sent_for_one_upload(server: &MockServer) -> (bool, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let pdb = write(dir.path(), "MyApp.pdb", b"pdb");
+    let files = plan(&[pdb], with_id("E546B55B6D214E86871B40AC35CD0D461"));
+    let result = upload(
+        &renewing_client(server),
+        &target(),
+        &files,
+        &options(),
+        quiet(),
+    )
+    .await;
+    let tokens = requests(server)
+        .await
+        .iter()
+        .filter(|request| request.url.path() == "/symsrv/uploadUrl")
+        .map(|request| header(request, "authorization").unwrap().to_string())
+        .collect();
+    (result.is_ok(), tokens)
+}
+
+#[tokio::test]
+async fn a_token_refused_at_first_is_tried_again() {
+    let server = happy_server().await;
+    refuse_upload_urls(&server, 1).await;
+
+    let (uploaded, tokens) = tokens_sent_for_one_upload(&server).await;
+
+    assert!(uploaded);
+    assert_eq!(tokens, ["Bearer token-1", "Bearer token-1"]);
+}
+
+#[tokio::test]
+async fn a_token_the_server_keeps_refusing_is_replaced_once() {
+    let server = happy_server().await;
+    refuse_upload_urls(&server, u64::MAX).await;
+
+    let (uploaded, tokens) = tokens_sent_for_one_upload(&server).await;
+
+    assert!(!uploaded);
+    assert_eq!(
+        tokens,
+        [
+            "Bearer token-1",
+            "Bearer token-1",
+            "Bearer token-1",
+            "Bearer token-2"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_retry_keeps_its_token_when_the_shared_one_changes() {
+    let server = happy_server().await;
+    refuse_upload_urls(&server, 2).await;
+    let calls = Arc::new(Mutex::new(0));
+    let counter = calls.clone();
+    let provider: TokenProvider = Arc::new(move || {
+        let mut calls = counter.lock().unwrap();
+        *calls += 1;
+        let token = format!("token-{calls}");
+        Box::pin(async move { Ok(token) })
+    });
+    let client = Client::with_token_provider(
+        reqwest::Client::new(),
+        &Config::new(Some(&server.uri())).unwrap(),
+        provider,
+    )
+    .retry_refused_tokens(Duration::from_millis(1), Arc::new(|_| {}));
+    let dir = tempfile::tempdir().unwrap();
+    let pdb = write(dir.path(), "MyApp.pdb", b"pdb");
+    let files = plan(&[pdb], with_id("E546B55B6D214E86871B40AC35CD0D461"));
+
+    upload(&client, &target(), &files, &options(), quiet())
+        .await
+        .unwrap();
+
+    let requests = requests(&server).await;
+    for request in &requests[..3] {
+        assert_eq!(request.url.path(), "/symsrv/uploadUrl");
+        assert_eq!(header(request, "authorization"), Some("Bearer token-1"));
+    }
+}
+
 #[tokio::test]
 async fn delete_reports_a_bad_status_and_a_failed_body() {
     let server = MockServer::start().await;

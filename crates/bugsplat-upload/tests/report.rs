@@ -99,7 +99,7 @@ async fn feedback_is_one_form_with_its_attachments() {
         field("database", "Fred"),
         field("appName", "my-agent"),
         field("appVersion", "1.4.0"),
-        field("title", "Friction"),
+        field("group", "Friction"),
         field("description", "It takes a minute"),
         field("user", "build-bot"),
         field("attributes", r#"{"runner":"linux-arm64"}"#),
@@ -321,7 +321,7 @@ async fn an_upload_url_request_that_is_turned_down_sends_nothing_else() {
 async fn a_rejected_report_is_an_error_with_the_servers_reason() {
     for (status, body, expected) in [
         (400, "", "Check the database name"),
-        (400, "Missing title POST param", "Missing title POST param"),
+        (400, "Missing group POST param", "Missing group POST param"),
         (429, "", "too many requests"),
         (
             500,

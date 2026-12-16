@@ -686,6 +686,30 @@ async fn client_credentials_are_exchanged_once_for_a_token() {
 }
 
 #[tokio::test]
+async fn a_discarded_token_is_exchanged_for_again_once() {
+    let fixture = Fixture::new().await.with_client_credentials();
+    for token in ["refused", "fresh"] {
+        Mock::given(method("POST"))
+            .and(path("/oauth2/authorize"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "expires_in": 86400,
+                "access_token": token,
+            })))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+    }
+    assert_eq!(fixture.access_token(None).await.unwrap().secret, "refused");
+
+    // The second call is another worker whose request was refused at the same time.
+    for _ in 0..2 {
+        crate::discard_client_token("refused");
+        assert_eq!(fixture.access_token(None).await.unwrap().secret, "fresh");
+    }
+}
+
+#[tokio::test]
 async fn rejected_client_credentials_fail_without_naming_the_secret() {
     let fixture = Fixture::new().await.with_client_credentials();
     Mock::given(method("POST"))

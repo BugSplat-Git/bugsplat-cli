@@ -8,14 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bugsplat_core::Error;
-use bugsplat_upload::{
-    Client, Event, LocalCopy, Options, Route, Summary, SymbolFile, Target, TokenProvider,
-};
+use bugsplat_upload::{Event, LocalCopy, Options, Route, Summary, SymbolFile, Target};
 use clap::Args as ClapArgs;
 use indicatif::{DecimalBytes, MultiProgress, ProgressBar, ProgressStyle};
 use serde::Serialize;
 
 use super::dump::{self, Dumped};
+use super::symbols_client;
 use crate::context::Context;
 use crate::output::print_json;
 
@@ -58,14 +57,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
         let target = names.target(ctx)?;
         // Fail before reading any file when there is nothing to authenticate with.
         bugsplat_auth::access_token(&ctx.config).await?;
-        let config = ctx.config.clone();
-        let provider: TokenProvider = Arc::new(move || {
-            let config = config.clone();
-            Box::pin(async move { Ok(bugsplat_auth::access_token(&config).await?.secret) })
-        });
-        let client =
-            Client::with_token_provider(bugsplat_core::http_client()?, &ctx.config, provider);
-        Some((client, target))
+        Some((symbols_client(ctx)?, target))
     } else {
         None
     };

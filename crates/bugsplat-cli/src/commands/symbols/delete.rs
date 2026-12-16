@@ -1,9 +1,10 @@
 //! `symbols delete`. https://github.com/BugSplat-Git/bugsplat-cli/issues/7
 
-use bugsplat_upload::{Client, Target};
+use bugsplat_upload::Target;
 use clap::Args as ClapArgs;
 use serde_json::json;
 
+use super::symbols_client;
 use crate::context::Context;
 use crate::output::{confirm, print_json};
 
@@ -35,11 +36,8 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
     );
     let deleted = confirm(&prompt, args.yes)?;
     if deleted {
-        // Asked for again: the prompt can stay open longer than the first token lasts.
-        let token = bugsplat_auth::access_token(&ctx.config).await?;
-        Client::new(bugsplat_core::http_client()?, &ctx.config, token.secret)
-            .delete_symbols(&target)
-            .await?;
+        // Asks for a token again: the prompt can stay open longer than the first one lasts.
+        symbols_client(ctx)?.delete_symbols(&target).await?;
     }
 
     if ctx.config.is_json() {

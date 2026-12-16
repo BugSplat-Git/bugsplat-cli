@@ -53,7 +53,12 @@ pub(crate) async fn run(
         &verifier,
     )
     .await?;
-    let session = Session::new(tokens, &client_id, &discovery.server.token_endpoint);
+    let session = Session::new(
+        tokens,
+        &client_id,
+        &discovery.server.token_endpoint,
+        discovery.server.revocation_endpoint.as_deref(),
+    );
     sessions.sign_in(session.clone()).await?;
     Ok(session)
 }

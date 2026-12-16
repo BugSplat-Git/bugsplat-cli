@@ -61,6 +61,9 @@ pub struct ListArgs {
     /// Text in the exception message (contains filter)
     #[arg(long, value_name = "FILTER")]
     pub exception_message: Option<String>,
+    /// Runtime environment the SDK reported, for example 'Windows 11*' or 'Node.js*' (pattern filter)
+    #[arg(long, value_name = "FILTER")]
+    pub environment: Option<String>,
     /// Custom attribute to match (pattern filter), for example GPU='GeForce*'; repeat for more
     #[arg(long = "attribute", value_name = "NAME=FILTER")]
     pub attributes: Vec<String>,
@@ -117,6 +120,7 @@ pub async fn run(command: ReportsCommand, ctx: &Context) -> anyhow::Result<()> {
                 .text_filter("description", args.description.as_ref())?
                 .text_filter("exceptionCode", args.exception_code.as_ref())?
                 .text_filter("exceptionMessage", args.exception_message.as_ref())?
+                .text_filter("environment", args.environment.as_ref())?
                 .attributes(&args.attributes)?
                 .opt("startDate", args.start_date)
                 .opt("endDate", args.end_date)

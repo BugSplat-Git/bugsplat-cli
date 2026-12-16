@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-auth"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "bugsplat-core",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-cli"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-core"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "dirs 7.0.0",
  "reqwest",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-debugid"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "debugid",
  "object",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-dumpsyms"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "bugsplat-debugid",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-mcp-client"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bugsplat-core",
  "reqwest",
@@ -482,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-symbols"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bugsplat-debugid",
  "globset",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "bugsplat-upload"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "bugsplat-core",
  "bugsplat-debugid",
@@ -509,7 +509,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
- "walkdir",
+ "walkdir 3.1.0",
  "wiremock",
  "zip 9.7.3",
 ]
@@ -1108,7 +1108,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1686,7 +1686,7 @@ dependencies = [
  "memchr",
  "regex-automata",
  "same-file",
- "walkdir",
+ "walkdir 2.5.1",
  "winapi-util",
 ]
 
@@ -1790,7 +1790,7 @@ dependencies = [
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
- "walkdir",
+ "walkdir 2.5.1",
  "windows-link 0.2.1",
 ]
 
@@ -2480,7 +2480,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2675,7 +2675,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2732,7 +2732,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3220,7 +3220,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3317,9 +3317,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.1"
+version = "1.54.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
 dependencies = [
  "bytes",
  "libc",
@@ -3607,6 +3607,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "walkdir"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6897e18abc193f58aec41069822e567ed64bd0a906f9fcf8165cc6e64c0f4ed7"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "want"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3748,7 +3760,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

@@ -20,7 +20,7 @@ mod upload;
 
 pub use bugsplat_debugid::{DebugInfo, Slice};
 
-pub use client::{Client, Target, TokenProvider};
+pub use client::{Client, DiscardToken, Target, TokenProvider};
 pub use find::find_files;
 pub use local::{LocalCopy, LocalFile, copy_to_local};
 pub use minidump::{Minidump, MinidumpOs, minidump};

@@ -11,7 +11,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'sha256-FHyGJ6Xhsxza1me4fNn6jY3Ps0ZpiYpDVT2Agx+62/8='; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'sha256-FiA5kAouIBRl7aCoQa+cgGc/QnCNbIbZZKdEdKs0WcY='; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
@@ -289,12 +289,18 @@
           if (timer) clearTimeout(timer);
           timer = null;
         };
+        // Plays at the recorded pace, but doesn't sit for minutes on a frame when the app was suspended after it.
+        var delay = function () {
+          var next = frames[index + 1];
+          var ms = next && typeof next.offsetMs === 'number' && typeof frames[index].offsetMs === 'number' ? next.offsetMs - frames[index].offsetMs : 0;
+          return ms > 0 ? Math.min(ms, interval * 5) : interval;
+        };
         var tick = function () {
           if (index >= frames.length - 1) {
             pause();
           } else {
             index++;
-            timer = setTimeout(tick, interval);
+            timer = setTimeout(tick, delay());
           }
           render();
         };
@@ -303,7 +309,7 @@
             pause();
           } else {
             if (index >= frames.length - 1) index = 0;
-            timer = setTimeout(tick, interval);
+            timer = setTimeout(tick, delay());
           }
           render();
         };

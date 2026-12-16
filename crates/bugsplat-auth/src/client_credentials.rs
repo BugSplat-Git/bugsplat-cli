@@ -41,6 +41,13 @@ fn cached(key: &CacheKey) -> Option<String> {
     (Instant::now() < *expires).then(|| token.clone())
 }
 
+pub(crate) fn discard(token: &str) {
+    CACHE
+        .lock()
+        .unwrap()
+        .retain(|_, (cached, _)| cached != token);
+}
+
 impl<'a> ClientCredentials<'a> {
     pub(crate) fn from_config(config: &'a Config) -> Result<Option<Self>> {
         let set = |value: &'a Option<String>| value.as_deref().filter(|v| !v.is_empty());

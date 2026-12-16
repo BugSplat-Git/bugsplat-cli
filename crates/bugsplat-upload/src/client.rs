@@ -5,7 +5,7 @@ use bugsplat_core::{Config, Error, Result};
 use futures_util::future::BoxFuture;
 use reqwest::header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use reqwest::multipart::Form;
-use reqwest::{Body, Response};
+use reqwest::{Body, RequestBuilder, Response, StatusCode};
 use serde_json::Value;
 
 use crate::retry::Retry;
@@ -21,6 +21,14 @@ pub struct Target {
 /// one access token keeps working when the provider refreshes it.
 pub type TokenProvider = Arc<dyn Fn() -> BoxFuture<'static, Result<String>> + Send + Sync>;
 
+/// Told a token the server keeps refusing, so the [`TokenProvider`] returns a new one next.
+pub type DiscardToken = Arc<dyn Fn(&str) + Send + Sync>;
+
+struct RefusedTokens {
+    discard: DiscardToken,
+    first_delay: Duration,
+}
+
 enum Token {
     Fixed(String),
     Provider(TokenProvider),
@@ -31,6 +39,7 @@ pub struct Client {
     http: reqwest::Client,
     config: Config,
     token: Token,
+    refused: Option<RefusedTokens>,
 }
 
 // Not derived: the token must never be printed.
@@ -68,6 +77,7 @@ impl Client {
             http,
             config: config.clone(),
             token: Token::Fixed(access_token.into()),
+            refused: None,
         }
     }
 
@@ -80,7 +90,21 @@ impl Client {
             http,
             config: config.clone(),
             token: Token::Provider(provider),
+            refused: None,
         }
+    }
+
+    /// Tries a request again when the server answers 401, instead of failing at once. For
+    /// tokens just exchanged for a Client ID and Client Secret: the exchange proved the
+    /// credentials good, yet a web server whose clock is behind the one that issued the token
+    /// refuses it for a moment. The waits double from `first_delay`, and `discard` gets the
+    /// token before the last one, in case waiting isn't what it needs.
+    pub fn retry_refused_tokens(mut self, first_delay: Duration, discard: DiscardToken) -> Self {
+        self.refused = Some(RefusedTokens {
+            discard,
+            first_delay,
+        });
+        self
     }
 
     async fn token(&self) -> Result<String> {
@@ -90,23 +114,53 @@ impl Client {
         }
     }
 
+    /// Sends the request `build` makes for a token.
+    async fn send(
+        &self,
+        build: impl Fn(&str) -> RequestBuilder,
+    ) -> Result<reqwest::Result<Response>> {
+        const RETRIES: u32 = 3;
+        let mut retries = 0;
+        loop {
+            let token = self.token().await?;
+            let response = build(&token).send().await;
+            let unauthorized = response
+                .as_ref()
+                .is_ok_and(|response| response.status() == StatusCode::UNAUTHORIZED);
+            let Some(refused) = &self.refused else {
+                return Ok(response);
+            };
+            if !unauthorized || retries == RETRIES {
+                return Ok(response);
+            }
+            let delay = refused.first_delay * 2u32.pow(retries);
+            retries += 1;
+            if retries == RETRIES {
+                (refused.discard)(&token);
+                // Asked for before the wait, so the new token is not itself too new to accept.
+                self.token().await?;
+            }
+            tokio::time::sleep(delay).await;
+        }
+    }
+
     pub async fn delete_symbols(&self, target: &Target) -> Result<()> {
         let what = format!(
             "Error deleting symbols for {}-{}-{}",
             target.database, target.application, target.version
         );
-        let token = self.token().await?;
         let response = self
-            .http
-            .delete(self.config.url("/api/v2/versions"))
-            .query(&[
-                ("database", &target.database),
-                ("appName", &target.application),
-                ("appVersion", &target.version),
-            ])
-            .bearer_auth(&token)
-            .send()
-            .await;
+            .send(|token| {
+                self.http
+                    .delete(self.config.url("/api/v2/versions"))
+                    .query(&[
+                        ("database", &target.database),
+                        ("appName", &target.application),
+                        ("appVersion", &target.version),
+                    ])
+                    .bearer_auth(token)
+            })
+            .await?;
         self.read(response, &what, "delete symbols from", target)
             .await
             .map(|_| ())
@@ -122,7 +176,7 @@ impl Client {
         let json = self
             .post(
                 "/symsrv/uploadUrl",
-                symbol_server_form(target, file),
+                || symbol_server_form(target, file),
                 &what,
                 target,
             )
@@ -138,7 +192,7 @@ impl Client {
         let what = format!("Error completing the upload of {}", file.name);
         self.post(
             "/symsrv/uploadComplete",
-            symbol_server_form(target, file),
+            || symbol_server_form(target, file),
             &what,
             target,
         )
@@ -152,16 +206,19 @@ impl Client {
         file: &FileFields<'_>,
     ) -> std::result::Result<String, Failure> {
         let what = format!("Error getting an upload URL for {}", file.name);
-        let mut form = target_form(target)
-            .text("size", file.size.to_string())
-            .text("symFileName", file.name.to_string());
-        if !file.debug_id.is_empty() {
-            form = form.text("dbgId", file.debug_id.to_string());
-        }
-        form = form.text("lastModified", file.last_modified.to_string());
-        if !file.module_name.is_empty() {
-            form = form.text("moduleName", file.module_name.to_string());
-        }
+        let form = || {
+            let mut form = target_form(target)
+                .text("size", file.size.to_string())
+                .text("symFileName", file.name.to_string());
+            if !file.debug_id.is_empty() {
+                form = form.text("dbgId", file.debug_id.to_string());
+            }
+            form = form.text("lastModified", file.last_modified.to_string());
+            if !file.module_name.is_empty() {
+                form = form.text("moduleName", file.module_name.to_string());
+            }
+            form
+        };
         let json = self.post("/api/v2/versions", form, &what, target).await?;
         upload_url(&json, &what)
     }
@@ -205,21 +262,22 @@ impl Client {
     async fn post(
         &self,
         path: &str,
-        form: Form,
+        form: impl Fn() -> Form,
         what: &str,
         target: &Target,
     ) -> std::result::Result<Value, Failure> {
-        let token = self.token().await.map_err(|error| Failure {
-            error,
-            retry: Retry::No,
-        })?;
         let response = self
-            .http
-            .post(self.config.url(path))
-            .bearer_auth(&token)
-            .multipart(form)
-            .send()
-            .await;
+            .send(|token| {
+                self.http
+                    .post(self.config.url(path))
+                    .bearer_auth(token)
+                    .multipart(form())
+            })
+            .await
+            .map_err(|error| Failure {
+                error,
+                retry: Retry::No,
+            })?;
         self.read(response, what, "upload symbols to", target).await
     }
 

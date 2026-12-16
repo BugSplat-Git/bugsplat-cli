@@ -102,6 +102,13 @@ pub fn uses_client_credentials(config: &Config) -> Result<bool> {
     Ok(env_token().is_none() && ClientCredentials::from_config(config)?.is_some())
 }
 
+/// Makes the next [`access_token`] exchange the Client ID and Client Secret again, if
+/// `token` is still the one in use. Upload workers are refused together, and only the first
+/// to say so should cost an exchange.
+pub fn discard_client_token(token: &str) {
+    client_credentials::discard(token);
+}
+
 // The stored session is opened last and only if needed: CI with a token or client
 // credentials may have no config directory or keychain at all.
 async fn resolve(

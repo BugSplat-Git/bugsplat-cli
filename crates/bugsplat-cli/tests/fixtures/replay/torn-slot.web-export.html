@@ -11,7 +11,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'sha256-QAd9UFnfMLwUw4eZKWHRLl0KkZMtfmApMVUw6focwI0='; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'sha256-mILNdfqDcLd9DuphE/ygCdiwk6corfHr0AlZOYBJB0w='; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
@@ -296,12 +296,8 @@
           return ms > 0 ? Math.min(ms, interval * 5) : interval;
         };
         var tick = function () {
-          if (index >= frames.length - 1) {
-            pause();
-          } else {
-            index++;
-            timer = setTimeout(tick, delay());
-          }
+          if (index < frames.length - 1) index++;
+          timer = index < frames.length - 1 ? setTimeout(tick, delay()) : null;
           render();
         };
         var togglePlay = function () {

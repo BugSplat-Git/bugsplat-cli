@@ -143,6 +143,29 @@ fn a_bsr_file_becomes_a_page_that_plays_offline() {
 }
 
 #[test]
+fn a_reader_that_closes_the_pipe_early_is_not_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("bugsplat"))
+        .args(["reports", "replay", "-o", "replay.html", "--file"])
+        .arg(fixture("wrapped-ring.bsr"))
+        .env("BUGSPLAT_TOKEN_STORE", "file")
+        .env(
+            "BUGSPLAT_CONFIG_DIR",
+            std::env::temp_dir().join("bugsplat-cli-tests"),
+        )
+        .current_dir(dir.path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let run = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(0), "{stderr}");
+    assert!(dir.path().join("replay.html").exists());
+}
+
+#[test]
 fn json_prints_the_summary() {
     let dir = tempfile::tempdir().unwrap();
     let run = run(

@@ -41,3 +41,30 @@ pub fn confirm(prompt: &str, assume_yes: bool) -> bugsplat_core::Result<bool> {
 pub fn stdout_is_terminal() -> bool {
     std::io::stdout().is_terminal()
 }
+
+/// The text comes from the app that crashed, or is a file's name: escape anything that could
+/// move the cursor or restyle the terminal.
+pub fn clean(text: &str) -> String {
+    let mut cleaned = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            cleaned.extend(c.escape_default());
+        } else {
+            cleaned.push(c);
+        }
+    }
+    cleaned
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_characters_are_escaped() {
+        assert_eq!(
+            clean("a\nb\u{1b}[31mc\u{9b}d é"),
+            "a\\nb\\u{1b}[31mc\\u{9b}d é"
+        );
+    }
+}

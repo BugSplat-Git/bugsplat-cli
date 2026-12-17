@@ -317,34 +317,26 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
     if ctx.config.is_json() {
         return output::print_json(&summary);
     }
-    println!("{}", output.display());
+    let mut text = output.display().to_string();
     if !ctx.config.quiet {
         let skipped = match summary.invalid_slots {
             0 => String::new(),
             n => format!(" ({n} damaged or cut off, skipped)"),
         };
-        println!("  frames    {}{skipped}", summary.frames);
         let unknown = || "unknown".to_string();
-        println!(
-            "  start     {}",
-            summary.start.clone().unwrap_or_else(unknown)
-        );
-        println!(
-            "  end       {}",
-            summary.end.clone().unwrap_or_else(unknown)
-        );
-        match summary.duration_seconds {
-            Some(seconds) => println!("  duration  {seconds:.1} s"),
-            None => println!("  duration  unknown"),
-        }
+        let duration = summary
+            .duration_seconds
+            .map_or_else(unknown, |seconds| format!("{seconds:.1} s"));
+        text += &format!("\n  frames    {}{skipped}", summary.frames);
+        text += &format!("\n  start     {}", summary.start.unwrap_or_else(unknown));
+        text += &format!("\n  end       {}", summary.end.unwrap_or_else(unknown));
+        text += &format!("\n  duration  {duration}");
         if !summary.sdk.is_empty() {
-            println!(
-                "  sdk       {}",
-                format!("{} {}", summary.sdk, summary.sdk_version).trim_end()
-            );
+            let sdk = format!("{} {}", summary.sdk, summary.sdk_version);
+            text += &format!("\n  sdk       {}", output::clean(sdk.trim_end()));
         }
     }
-    Ok(())
+    output::print_text(&text)
 }
 
 /// Writes a temporary file beside `path` and renames it into place, so the page appears

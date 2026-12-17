@@ -13,7 +13,7 @@ use serde::Serialize;
 use self::reader::{Breadcrumbs, Entry, Kind};
 use super::replay::{self, archive, bsr, time};
 use crate::context::Context;
-use crate::output;
+use crate::output::{self, clean};
 
 #[derive(Debug, ClapArgs)]
 #[command(after_help = "\
@@ -256,31 +256,4 @@ fn lines(entries: &[Entry], end_ms: f64) -> Vec<String> {
             line.trim_end().to_string()
         })
         .collect()
-}
-
-/// The text comes from the app that crashed, or is a file's name: escape anything that could
-/// move the cursor or restyle the terminal.
-fn clean(text: &str) -> String {
-    let mut cleaned = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_control() {
-            cleaned.extend(c.escape_default());
-        } else {
-            cleaned.push(c);
-        }
-    }
-    cleaned
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn control_characters_are_escaped() {
-        assert_eq!(
-            clean("a\nb\u{1b}[31mc\u{9b}d é"),
-            "a\\nb\\u{1b}[31mc\\u{9b}d é"
-        );
-    }
 }

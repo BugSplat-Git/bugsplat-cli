@@ -101,20 +101,19 @@ fn uecrash_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-fn rrweb_zip() -> Vec<u8> {
-    let manifest = br#"{"version":1,"sdk":"electron","format":"rrweb","rrwebVersion":"2.3.1","checkoutEveryMs":15000,"width":1280,"height":720,"files":["bugsplat-replay-1.rrweb.ndjson","bugsplat-replay-0.rrweb.ndjson"]}"#;
-    zip_of(&[
+fn rrweb_zip(with_manifest: bool) -> Vec<u8> {
+    let manifest = br#"{"version":1,"sdk":"electron","format":"rrweb","files":["bugsplat-replay-0.rrweb.ndjson"]}"#;
+    let mut entries: Vec<(&str, &[u8])> = vec![
         ("app.dmp", b"MDMP"),
-        ("bugsplat-replay.json", manifest),
-        (
-            "bugsplat-replay-1.rrweb.ndjson",
-            b"{\"type\":4,\"timestamp\":1796688000000,\"data\":{}}\n{\"type\":2,\"timestamp\":1796688000010,\"data\":{}}\n",
-        ),
         (
             "bugsplat-replay-0.rrweb.ndjson",
-            b"{\"type\":3,\"timestamp\":1796688020000,\"data\":{}}\n{\"type\":3,\"ti",
+            b"{\"type\":4,\"timestamp\":1796688000000,\"data\":{}}\n",
         ),
-    ])
+    ];
+    if with_manifest {
+        entries.push(("bugsplat-replay.json", manifest));
+    }
+    zip_of(&entries)
 }
 
 #[test]
@@ -300,43 +299,27 @@ fn a_uecrash_is_read() {
 }
 
 #[test]
-fn an_rrweb_recording_is_described_but_not_exported() {
+fn an_rrweb_recording_is_not_a_replay() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("report.zip"), rrweb_zip()).unwrap();
+    std::fs::write(dir.path().join("segments.zip"), rrweb_zip(false)).unwrap();
+    std::fs::write(dir.path().join("manifest.zip"), rrweb_zip(true)).unwrap();
 
-    let html = run(
-        dir.path(),
-        &["--json", "reports", "replay", "--file", "report.zip"],
-    );
-    assert_eq!(html.code, 1);
-    assert!(html.stderr.contains("crash's page"), "{}", html.stderr);
-    let summary: Value = serde_json::from_str(&html.stdout).unwrap();
-    assert_eq!(
-        summary,
-        json!({
-            "recording": "rrweb",
-            "segments": 2,
-            "events": 3,
-            "start": "2026-12-08T00:00:00.000Z",
-            "end": "2026-12-08T00:00:20.000Z",
-            "durationSeconds": 20.0,
-        })
+    let segments = run(dir.path(), &["reports", "replay", "--file", "segments.zip"]);
+    assert_eq!(segments.code, 1);
+    assert!(
+        segments.stderr.contains("has no replay"),
+        "{}",
+        segments.stderr
     );
 
-    let frames = run(
-        dir.path(),
-        &[
-            "reports",
-            "replay",
-            "--file",
-            "report.zip",
-            "--format",
-            "frames",
-        ],
+    let manifest = run(dir.path(), &["reports", "replay", "--file", "manifest.zip"]);
+    assert_eq!(manifest.code, 1);
+    assert!(
+        manifest.stderr.contains("crash's page"),
+        "{}",
+        manifest.stderr
     );
-    assert_eq!(frames.code, 2);
-    assert!(frames.stderr.contains("rrweb"), "{}", frames.stderr);
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
 }
 
 #[test]

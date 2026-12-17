@@ -2,7 +2,6 @@
 //! container Unreal Engine's crash reporter uploads (`.uecrash`). Only the replay files are
 //! kept, each read up to a size limit, and their names are only compared, never used as paths.
 
-use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -16,8 +15,6 @@ pub const BSR_NAME: &str = "bugsplat-replay.bsr";
 pub const MANIFEST_NAME: &str = "bugsplat-replay.json";
 
 const MAX_MANIFEST: u64 = 1024 * 1024;
-const MAX_SEGMENT: u64 = 64 * 1024 * 1024;
-const MAX_SEGMENTS: usize = 8;
 const MAX_UECRASH_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
 
 const UE5_MARKER: &[u8; 3] = b"CR1";
@@ -30,15 +27,12 @@ const UE_CONTAINER_HEADER_LEN: usize = 4 + UE_NAME_LEN + 4 + UE_NAME_LEN + 8;
 pub struct ReplayFiles {
     pub bsr: Option<Vec<u8>>,
     pub manifest: Option<Vec<u8>>,
-    /// Keyed by lowercase file name.
-    pub segments: HashMap<String, Vec<u8>>,
     pub legacy_frames: usize,
 }
 
 enum Wanted {
     Bsr,
     Manifest,
-    Segment,
     LegacyFrame,
 }
 
@@ -56,9 +50,6 @@ impl Wanted {
                 .and_then(|rest| rest.strip_suffix(suffix))
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         };
-        if numbered(".rrweb.ndjson") {
-            return Some(Self::Segment);
-        }
         if numbered(".jpg") || numbered(".jpeg") {
             return Some(Self::LegacyFrame);
         }
@@ -69,7 +60,6 @@ impl Wanted {
         match self {
             Self::Bsr => bsr::MAX_FILE_SIZE,
             Self::Manifest => MAX_MANIFEST,
-            Self::Segment => MAX_SEGMENT,
             Self::LegacyFrame => 0,
         }
     }
@@ -143,35 +133,29 @@ fn read_zip(path: &Path) -> Result<ReplayFiles, Error> {
             files.legacy_frames += 1;
             continue;
         }
-        if !files.wants(&kind, &name) {
+        if !files.wants(&kind) {
             continue;
         }
         let entry = archive.by_index(index).map_err(not_a_zip)?;
         let bytes = read_limited(entry, kind.limit(), &name)?;
-        files.keep(kind, name, bytes);
+        files.keep(kind, bytes);
     }
     Ok(files)
 }
 
 impl ReplayFiles {
-    fn wants(&self, kind: &Wanted, name: &str) -> bool {
+    fn wants(&self, kind: &Wanted) -> bool {
         match kind {
             Wanted::Bsr => self.bsr.is_none(),
             Wanted::Manifest => self.manifest.is_none(),
-            Wanted::Segment => {
-                self.segments.len() < MAX_SEGMENTS && !self.segments.contains_key(name)
-            }
             Wanted::LegacyFrame => true,
         }
     }
 
-    fn keep(&mut self, kind: Wanted, name: String, bytes: Vec<u8>) {
+    fn keep(&mut self, kind: Wanted, bytes: Vec<u8>) {
         match kind {
             Wanted::Bsr => self.bsr = Some(bytes),
             Wanted::Manifest => self.manifest = Some(bytes),
-            Wanted::Segment => {
-                self.segments.insert(name, bytes);
-            }
             Wanted::LegacyFrame => self.legacy_frames += 1,
         }
     }
@@ -227,7 +211,7 @@ fn read_ue_container(mut input: impl Read) -> Result<ReplayFiles, Error> {
             entry[8 + UE_NAME_LEN..].try_into().unwrap(),
         ));
         let mut body = (&mut input).take(size);
-        match Wanted::of(&name).filter(|kind| files.wants(kind, &name)) {
+        match Wanted::of(&name).filter(|kind| files.wants(kind)) {
             Some(Wanted::LegacyFrame) => {
                 files.legacy_frames += 1;
                 io::copy(&mut body, &mut io::sink())?;
@@ -237,7 +221,7 @@ fn read_ue_container(mut input: impl Read) -> Result<ReplayFiles, Error> {
                 if bytes.len() as u64 != size {
                     break;
                 }
-                files.keep(kind, name, bytes);
+                files.keep(kind, bytes);
                 continue;
             }
             None => {
@@ -371,14 +355,10 @@ pub(crate) mod tests {
             Some(Wanted::Bsr)
         ));
         assert!(matches!(
-            Wanted::of("Bugsplat-Replay-12.rrweb.ndjson"),
-            Some(Wanted::Segment)
-        ));
-        assert!(matches!(
             Wanted::of("bugsplat-replay-03.jpg"),
             Some(Wanted::LegacyFrame)
         ));
-        assert!(Wanted::of("bugsplat-replay-.rrweb.ndjson").is_none());
+        assert!(Wanted::of("Bugsplat-Replay-12.rrweb.ndjson").is_none());
         assert!(Wanted::of("bugsplat-replay.bsr.txt").is_none());
     }
 

@@ -4,7 +4,6 @@
 mod archive;
 mod bsr;
 mod html;
-mod rrweb;
 mod time;
 
 use std::fs;
@@ -23,8 +22,6 @@ use crate::output;
 
 const MAX_ARCHIVE: u64 = 4 * 1024 * 1024 * 1024;
 
-const RRWEB_HTML: &str = "This replay is an rrweb recording of the app's window, which the CLI can't save yet. Open the crash's page in BugSplat to watch it, or use Download recording there to save it as a page.";
-const RRWEB_FRAMES: &str = "--format frames is for recordings made of screenshots; this replay is an rrweb recording of the app's window. Watch it on the crash's page in BugSplat.";
 const LEGACY: &str = "This replay was recorded by a pre-release SDK in a format the CLI doesn't read. Watch it on the crash's page in BugSplat.";
 
 #[derive(Debug, ClapArgs)]
@@ -86,16 +83,6 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
 
     if let Some(blob) = &files.bsr {
         return write_frames(blob, &output, &args, ctx);
-    }
-    if let Some(recording) = rrweb::find(&files) {
-        if ctx.config.is_json() {
-            output::print_json(&recording)?;
-        }
-        return Err(match args.format {
-            Format::Html => Error::Other(RRWEB_HTML.to_string()),
-            Format::Frames => Error::Usage(RRWEB_FRAMES.to_string()),
-        }
-        .into());
     }
     if files.manifest.is_some() || files.legacy_frames > 0 {
         return Err(Error::Other(LEGACY.to_string()).into());

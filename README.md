@@ -81,12 +81,12 @@ Results go to stdout and errors go to stderr. The exit code is 0 for success, 1 
 
 Replay is experimental: the command and the file format may change. A replay is a series of screenshots, so it can contain personal data.
 
-A crash report from a Unity or Unreal Engine app can carry a replay, the last seconds on screen before the crash, as `bugsplat-replay.bsr`. `bugsplat reports replay` downloads the report and saves it:
+A crash report from a Unity or Unreal Engine app can carry a replay, the last seconds on screen before the crash, as `replay.bsr`. `bugsplat reports replay` downloads the report and saves it:
 
 ```bash
 bugsplat reports replay 42                          # crash-42-replay.html, plays offline in any browser
 bugsplat reports replay 42 --format frames          # crash-42-replay/: frame-001-<time>.jpg ... and frames.json
-bugsplat reports replay --file report.zip -o r.html # a crash report archive (.zip or .uecrash) or a .bsr on disk
+bugsplat reports replay --file report.zip -o r.html # a crash report archive (.zip) or a .bsr on disk
 bugsplat --json reports replay 42                   # also print frames, start, end, durationSeconds, invalidSlots
 ```
 
@@ -96,12 +96,12 @@ The frames and the player are the same ones the crash's page in BugSplat saves w
 
 Breadcrumbs are experimental: the command and the file format may change. They include log lines, so they can contain personal data.
 
-A crash report can also carry breadcrumbs, the markers and log lines the app recorded before the crash, as `bugsplat-breadcrumbs.bsb` (Unity, Unreal Engine and native apps) or `bugsplat-breadcrumbs.ndjson` (Electron). `bugsplat reports breadcrumbs` downloads the report and prints them, oldest first:
+A crash report can also carry breadcrumbs, the markers and log lines the app recorded before the crash, as `breadcrumbs.bsb`. `bugsplat reports breadcrumbs` downloads the report and prints them, oldest first:
 
 ```bash
 bugsplat reports breadcrumbs 42                                # time before the end, level, kind, category, message, repeats, data
 bugsplat reports breadcrumbs 42 --format json                  # the entries as JSON
-bugsplat reports breadcrumbs --file bugsplat-breadcrumbs.bsb   # a .bsb or .ndjson, or a crash report archive, on disk
+bugsplat reports breadcrumbs --file breadcrumbs.bsb            # a .bsb or a crash report archive on disk
 ```
 
 Times are seconds before the end of the session: the latest entry, or the last frame of the replay when the report has one and it is later. A summary line goes to stderr, so the entries can be piped on their own.

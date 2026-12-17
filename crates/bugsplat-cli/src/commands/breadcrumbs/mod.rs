@@ -20,7 +20,7 @@ use crate::output::{self, clean};
 Examples:
   bugsplat reports breadcrumbs 42                              one line per entry, oldest first
   bugsplat reports breadcrumbs 42 --format json                the entries in the normalized model
-  bugsplat reports breadcrumbs --file bugsplat-breadcrumbs.bsb a file on disk, with no network
+  bugsplat reports breadcrumbs --file breadcrumbs.bsb          a file on disk, with no network
 
 Breadcrumbs are experimental: this command and the file format may change. They include log
 lines and can contain personal data.")]
@@ -28,8 +28,7 @@ pub struct Args {
     /// Crash id, from `reports list` or `groups get`
     #[arg(required_unless_present = "file", conflicts_with = "file")]
     pub id: Option<u64>,
-    /// Read a bugsplat-breadcrumbs.bsb or .ndjson, or a crash report archive (.zip or .uecrash),
-    /// on disk instead of downloading one
+    /// Read a breadcrumbs.bsb or a crash report archive (.zip) on disk instead of downloading one
     #[arg(long, value_name = "FILE")]
     pub file: Option<PathBuf>,
     /// text: one aligned line per entry with its time before the end of the session, level,
@@ -49,7 +48,6 @@ const MAX_CATEGORY_WIDTH: usize = 24;
 struct Found {
     file: String,
     bytes: Vec<u8>,
-    ndjson: bool,
     replay_end_ms: Option<f64>,
 }
 
@@ -76,12 +74,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
         (None, None) => unreachable!("clap requires an id or --file"),
     };
 
-    let read = if found.ndjson {
-        reader::read_ndjson(&found.bytes)
-    } else {
-        reader::read_bsb(&found.bytes)
-    };
-    let Some(breadcrumbs) = read else {
+    let Some(breadcrumbs) = reader::read_bsb(&found.bytes) else {
         return Err(Error::Other(format!(
             "{} is damaged or not a breadcrumb file.",
             clean(&found.file)
@@ -119,16 +112,11 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
 fn read_file(path: &Path) -> anyhow::Result<Found> {
     let unreadable =
         |error: std::io::Error| Error::Usage(format!("Could not read {}: {error}", path.display()));
-    let mut start = [0u8; 64];
+    let mut start = [0u8; 8];
     let read = File::open(path)
         .and_then(|mut file| file.read(&mut start))
         .map_err(unreadable)?;
-    let start = &start[..read];
-    let json = reader::without_bom(start)
-        .iter()
-        .find(|b| !b.is_ascii_whitespace())
-        == Some(&b'{');
-    if reader::is_bsb(start) || json {
+    if reader::is_bsb(&start[..read]) {
         let mut bytes = Vec::new();
         File::open(path)
             .map_err(unreadable)?
@@ -148,11 +136,12 @@ fn read_file(path: &Path) -> anyhow::Result<Found> {
                 .to_string_lossy()
                 .into_owned(),
             bytes,
-            ndjson: json,
             replay_end_ms: None,
         });
     }
-    let kind = archive::sniff(path).map_err(unreadable)?;
+    let kind = archive::sniff(path)
+        .map_err(unreadable)?
+        .ok_or_else(|| replay::unrecognized(&path.to_string_lossy()))?;
     found_in(archive::read(path, kind, archive::Purpose::Breadcrumbs)?)
         .ok_or_else(|| Error::Other(format!("{} has no breadcrumbs.", path.display())).into())
 }
@@ -167,7 +156,6 @@ fn found_in(files: archive::ReplayFiles) -> Option<Found> {
         .map(|micros| micros as f64 / 1000.0);
     let (file, bytes) = files.breadcrumbs?;
     Some(Found {
-        ndjson: file.ends_with(".ndjson"),
         file,
         bytes,
         replay_end_ms,

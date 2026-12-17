@@ -84,38 +84,6 @@ fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
-fn uecrash_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut container = b"CR1".to_vec();
-    container.extend(std::iter::repeat_n(0u8, 4 + 260 + 4 + 260 + 8));
-    for (index, (name, data)) in entries.iter().enumerate() {
-        container.extend_from_slice(&(index as u32 + 1).to_le_bytes());
-        container.extend_from_slice(&0x0401_0000u32.to_be_bytes());
-        let mut field = [0u8; 260];
-        field[..name.len()].copy_from_slice(name.as_bytes());
-        container.extend_from_slice(&field);
-        container.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        container.extend_from_slice(data);
-    }
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(&container).unwrap();
-    encoder.finish().unwrap()
-}
-
-fn rrweb_zip(with_manifest: bool) -> Vec<u8> {
-    let manifest = br#"{"version":1,"sdk":"electron","format":"rrweb","files":["bugsplat-replay-0.rrweb.ndjson"]}"#;
-    let mut entries: Vec<(&str, &[u8])> = vec![
-        ("app.dmp", b"MDMP"),
-        (
-            "bugsplat-replay-0.rrweb.ndjson",
-            b"{\"type\":4,\"timestamp\":1796688000000,\"data\":{}}\n",
-        ),
-    ];
-    if with_manifest {
-        entries.push(("bugsplat-replay.json", manifest));
-    }
-    zip_of(&entries)
-}
-
 #[test]
 fn a_bsr_file_becomes_a_page_that_plays_offline() {
     let dir = tempfile::tempdir().unwrap();
@@ -206,8 +174,8 @@ fn frames_are_written_from_the_top_level_replay_of_a_zip() {
     std::fs::write(
         &archive,
         zip_of(&[
-            ("nested/bugsplat-replay.bsr", &golden("wrapped-ring.bsr")),
-            ("bugsplat-replay.bsr", &golden("small-geometry-wrapped.bsr")),
+            ("nested/replay.bsr", &golden("wrapped-ring.bsr")),
+            ("replay.bsr", &golden("small-geometry-wrapped.bsr")),
         ]),
     )
     .unwrap();
@@ -301,47 +269,25 @@ fn force_replaces_links_instead_of_writing_through_them() {
 }
 
 #[test]
-fn a_uecrash_is_read() {
+fn an_unprocessed_uecrash_or_another_file_is_not_read() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("report.uecrash"),
-        uecrash_of(&[
-            ("CrashContext.runtime-xml", b"<xml/>"),
-            ("bugsplat-replay.bsr", &golden("partial-ring.bsr")),
-        ]),
-    )
-    .unwrap();
-    let run = run(
+    std::fs::write(dir.path().join("report.uecrash"), b"\x78\x9c compressed").unwrap();
+    std::fs::write(dir.path().join("notes.txt"), b"hello").unwrap();
+
+    let uecrash = run(
         dir.path(),
-        &["--json", "reports", "replay", "--file", "report.uecrash"],
+        &["reports", "replay", "--file", "report.uecrash"],
     );
-    assert_eq!(run.code, 0, "{}", run.stderr);
-    let summary: Value = serde_json::from_str(&run.stdout).unwrap();
-    assert_eq!(summary["frames"], 7);
-    assert_eq!(summary["sdk"], "unreal");
-}
-
-#[test]
-fn an_rrweb_recording_is_not_a_replay() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("segments.zip"), rrweb_zip(false)).unwrap();
-    std::fs::write(dir.path().join("manifest.zip"), rrweb_zip(true)).unwrap();
-
-    let segments = run(dir.path(), &["reports", "replay", "--file", "segments.zip"]);
-    assert_eq!(segments.code, 1);
+    assert_eq!(uecrash.code, 1);
     assert!(
-        segments.stderr.contains("has no replay"),
+        uecrash.stderr.contains("not processed") && uecrash.stderr.contains("Try again shortly"),
         "{}",
-        segments.stderr
+        uecrash.stderr
     );
 
-    let manifest = run(dir.path(), &["reports", "replay", "--file", "manifest.zip"]);
-    assert_eq!(manifest.code, 1);
-    assert!(
-        manifest.stderr.contains("no longer plays"),
-        "{}",
-        manifest.stderr
-    );
+    let other = run(dir.path(), &["reports", "replay", "--file", "notes.txt"]);
+    assert_eq!(other.code, 1);
+    assert!(other.stderr.contains("can read"), "{}", other.stderr);
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
 }
 
@@ -438,11 +384,15 @@ async fn mount_mcp(server: &MockServer, report: Value) {
 }
 
 async fn server_linking_an_archive(status: u16, archive: Vec<u8>) -> MockServer {
+    server_linking(status, archive, "42.zip").await
+}
+
+async fn server_linking(status: u16, archive: Vec<u8>, name: &str) -> MockServer {
     let server = MockServer::start().await;
     let report = json!({
         "id": 42,
         "crashArchive": {
-            "url": format!("{}/bucket/42.zip?X-Amz-Signature=secret-signature", server.uri()),
+            "url": format!("{}/bucket/{name}?X-Amz-Signature=secret-signature", server.uri()),
             "sizeKb": archive.len() as f64 / 1024.0,
             "expiresInMinutes": 15,
             "unavailable": null,
@@ -450,7 +400,7 @@ async fn server_linking_an_archive(status: u16, archive: Vec<u8>) -> MockServer 
     });
     mount_mcp(&server, report).await;
     Mock::given(method("GET"))
-        .and(path("/bucket/42.zip"))
+        .and(path(format!("/bucket/{name}")))
         .respond_with(ResponseTemplate::new(status).set_body_bytes(archive))
         .mount(&server)
         .await;
@@ -461,7 +411,7 @@ async fn server_linking_an_archive(status: u16, archive: Vec<u8>) -> MockServer 
 async fn a_crash_id_downloads_the_archive_get_report_links() {
     let archive = zip_of(&[
         ("app.dmp", b"MDMP"),
-        ("bugsplat-replay.bsr", &golden("partial-ring.bsr")),
+        ("replay.bsr", &golden("partial-ring.bsr")),
     ]);
     let server = server_linking_an_archive(200, archive).await;
     let dir = tempfile::tempdir().unwrap();
@@ -497,6 +447,17 @@ async fn a_crash_id_downloads_the_archive_get_report_links() {
         !download.headers.contains_key("authorization"),
         "the signed link must not get the bearer token"
     );
+}
+
+#[tokio::test]
+async fn an_unprocessed_uecrash_is_not_downloaded() {
+    let server = server_linking(200, b"\x78\x9c".to_vec(), "42.UECRASH").await;
+    let dir = tempfile::tempdir().unwrap();
+    let run = run_against(&server, dir.path(), &["reports", "replay", "42"]).await;
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains("Try again shortly"), "{}", run.stderr);
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests.iter().all(|r| r.method.as_str() != "GET"));
 }
 
 #[tokio::test]

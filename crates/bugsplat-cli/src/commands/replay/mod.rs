@@ -22,9 +22,6 @@ use crate::output;
 
 const MAX_ARCHIVE: u64 = 4 * 1024 * 1024 * 1024;
 
-const RRWEB: &str = "This replay is an rrweb recording from an earlier Electron SDK, which BugSplat no longer plays. Electron SDKs now record screenshot frames, which this command saves.";
-const LEGACY: &str = "This replay was recorded by a pre-release SDK in a format the CLI doesn't read. Watch it on the crash's page in BugSplat.";
-
 #[derive(Debug, ClapArgs)]
 #[command(after_help = "\
 Examples:
@@ -38,8 +35,7 @@ pub struct Args {
     /// Crash id, from `reports list` or `groups get`
     #[arg(required_unless_present = "file", conflicts_with = "file")]
     pub id: Option<u64>,
-    /// Read a crash report archive (.zip or .uecrash) or a bugsplat-replay.bsr on disk instead
-    /// of downloading one
+    /// Read a crash report archive (.zip) or a replay.bsr on disk instead of downloading one
     #[arg(long, value_name = "FILE")]
     pub file: Option<PathBuf>,
     /// The page to write, or with --format frames the folder [default: crash-<ID>-replay.html,
@@ -88,23 +84,11 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
     if let Some(blob) = &files.bsr {
         return write_frames(blob, &output, &args, ctx);
     }
-    if files.legacy_frames == 0 && is_rrweb_manifest(files.manifest.as_deref()) {
-        return Err(Error::Other(RRWEB.to_string()).into());
-    }
-    if files.manifest.is_some() || files.legacy_frames > 0 {
-        return Err(Error::Other(LEGACY.to_string()).into());
-    }
     let from = match &args.file {
         Some(path) => path.display().to_string(),
         None => format!("Crash {}", args.id.unwrap_or_default()),
     };
     Err(Error::Other(format!("{from} has no replay.")).into())
-}
-
-fn is_rrweb_manifest(manifest: Option<&[u8]>) -> bool {
-    manifest
-        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
-        .is_some_and(|m| m.get("format").and_then(Value::as_str) == Some("rrweb"))
 }
 
 fn default_output(args: &Args) -> PathBuf {
@@ -114,8 +98,8 @@ fn default_output(args: &Args) -> PathBuf {
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if stem.eq_ignore_ascii_case("bugsplat-replay") {
-                "bugsplat-replay".to_string()
+            if stem.eq_ignore_ascii_case("replay") {
+                "replay".to_string()
             } else {
                 format!("{stem}-replay")
             }
@@ -160,6 +144,9 @@ async fn read_file(path: PathBuf) -> anyhow::Result<ReplayFiles> {
     tokio::task::spawn_blocking(move || {
         let kind = archive::sniff(&path)
             .map_err(|error| Error::Usage(format!("Could not read {}: {error}", path.display())))?;
+        let Some(kind) = kind else {
+            return Err(unrecognized(&path.to_string_lossy()));
+        };
         archive::read(&path, kind, archive::Purpose::Replay)
     })
     .await?
@@ -203,6 +190,9 @@ pub(crate) async fn download(
         .ok_or_else(|| {
             Error::Other("get-report returned a crash archive link that isn't a URL.".to_string())
         })?;
+    if archive::is_uecrash_name(url.path()) {
+        return Err(archive::unprocessed().into());
+    }
     let size = archive
         .get("sizeKb")
         .and_then(Value::as_f64)
@@ -257,11 +247,20 @@ pub(crate) async fn download(
     file.flush()?;
     let path = file.into_temp_path();
     tokio::task::spawn_blocking(move || {
-        let kind = archive::sniff(&path)?;
+        let kind = archive::sniff(&path)?.ok_or_else(archive::unreadable)?;
         archive::read(&path, kind, purpose)
     })
     .await?
     .map_err(Into::into)
+}
+
+/// What to say about `name`, a file that is neither a replay nor a zip.
+pub(crate) fn unrecognized(name: &str) -> Error {
+    if archive::is_uecrash_name(name) {
+        archive::unprocessed()
+    } else {
+        archive::unreadable()
+    }
 }
 
 fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyhow::Result<()> {

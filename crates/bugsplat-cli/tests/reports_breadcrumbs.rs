@@ -64,6 +64,86 @@ fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
+struct Crumb<'a> {
+    log: bool,
+    time_us: i64,
+    last_us: i64,
+    repeat: u32,
+    level: u8,
+    category: &'a str,
+    message: &'a str,
+}
+
+fn crumb(time_us: i64, message: &str) -> Crumb<'_> {
+    Crumb {
+        log: true,
+        time_us,
+        last_us: time_us,
+        repeat: 1,
+        level: 1,
+        category: "",
+        message,
+    }
+}
+
+fn crc(parts: &[&[u8]]) -> u32 {
+    let mut hasher = crc32fast::Hasher::new();
+    for part in parts {
+        hasher.update(part);
+    }
+    hasher.finalize()
+}
+
+/// A BSB1 file with one lane per kind, in the layout of the format spec.
+fn bsb(crumbs: &[Crumb]) -> Vec<u8> {
+    const SLOT: usize = 2048;
+    let lanes: Vec<Vec<&Crumb>> = [false, true]
+        .iter()
+        .map(|&log| crumbs.iter().filter(|c| c.log == log).collect())
+        .collect();
+    let mut out = vec![0u8; 128 + 64];
+    out[..8].copy_from_slice(b"BSCRUMBS");
+    out[8..10].copy_from_slice(&1u16.to_le_bytes());
+    out[12..16].copy_from_slice(&128u32.to_le_bytes());
+    out[16..20].copy_from_slice(&2u32.to_le_bytes());
+    out[20..24].copy_from_slice(&128u32.to_le_bytes());
+    out[24..28].copy_from_slice(&32u32.to_le_bytes());
+    out[40..46].copy_from_slice(b"native");
+    let header_crc = crc(&[&out[..124]]);
+    out[124..128].copy_from_slice(&header_crc.to_le_bytes());
+    let mut seq = 0u32;
+    for (lane, entries) in lanes.iter().enumerate() {
+        let slots = entries.len().max(1);
+        let at = 128 + lane * 32;
+        out[at..at + 4].copy_from_slice(&(lane as u32 + 1).to_le_bytes());
+        out[at + 4..at + 8].copy_from_slice(&(slots as u32).to_le_bytes());
+        out[at + 8..at + 12].copy_from_slice(&(SLOT as u32).to_le_bytes());
+        let offset = out.len() as u32;
+        out[at + 12..at + 16].copy_from_slice(&offset.to_le_bytes());
+        let lane_crc = crc(&[&out[at..at + 16]]);
+        out[at + 16..at + 20].copy_from_slice(&lane_crc.to_le_bytes());
+        let mut region = vec![0u8; slots * SLOT];
+        for (index, c) in entries.iter().enumerate() {
+            seq += 2;
+            let slot = &mut region[index * SLOT..(index + 1) * SLOT];
+            slot[..4].copy_from_slice(&seq.to_le_bytes());
+            slot[8..16].copy_from_slice(&c.time_us.to_le_bytes());
+            slot[16..24].copy_from_slice(&c.last_us.to_le_bytes());
+            slot[24..28].copy_from_slice(&c.repeat.to_le_bytes());
+            slot[28] = c.level;
+            slot[30..32].copy_from_slice(&(c.category.len() as u16).to_le_bytes());
+            slot[32..34].copy_from_slice(&(c.message.len() as u16).to_le_bytes());
+            let used = 40 + c.category.len() + c.message.len();
+            slot[40..40 + c.category.len()].copy_from_slice(c.category.as_bytes());
+            slot[40 + c.category.len()..used].copy_from_slice(c.message.as_bytes());
+            let slot_crc = crc(&[&slot[..4], &slot[8..used]]);
+            slot[4..8].copy_from_slice(&slot_crc.to_le_bytes());
+        }
+        out.extend(region);
+    }
+    out
+}
+
 const BASIC: &str = "\
 -6.400s  info     breadcrumb  navigation  Scene loaded  {\"scene\":\"MainMenu\"}
 -3.200s  info     breadcrumb  default     Opened inventory
@@ -133,19 +213,19 @@ fn repeats_truncation_and_skipped_entries_are_shown() {
     );
     assert_eq!(torn.stdout.lines().count(), 4);
     assert_eq!(torn.stderr, "", "--quiet leaves out the summary");
-    let electron = run(
+    let torn = run(
         dir.path(),
         &[
             "reports",
             "breadcrumbs",
             "--file",
-            fixture("electron.ndjson").to_str().unwrap(),
+            fixture("torn.bsb").to_str().unwrap(),
         ],
     );
     assert!(
-        electron.stderr.contains("(3 damaged or cut off, skipped)"),
+        torn.stderr.contains("(1 damaged or cut off, skipped)"),
         "{}",
-        electron.stderr
+        torn.stderr
     );
 }
 
@@ -168,11 +248,32 @@ fn an_empty_file_on_disk_prints_a_zero_entry_summary() {
 #[test]
 fn json_prints_the_normalized_model() {
     let dir = tempfile::tempdir().unwrap();
-    let file = fixture("electron.ndjson");
-    let file = file.to_str().unwrap();
+    let repeated = Crumb {
+        last_us: 4_500_000,
+        repeat: 3,
+        level: 2,
+        category: "console",
+        ..crumb(2_500_000, "Deprecated API")
+    };
+    let first = Crumb {
+        log: false,
+        ..crumb(1_000_000, "Started")
+    };
+    std::fs::write(
+        dir.path().join("crumbs.bsb"),
+        bsb(&[first, repeated, crumb(3_000_000, "later")]),
+    )
+    .unwrap();
     let run_format = run(
         dir.path(),
-        &["reports", "breadcrumbs", "--file", file, "--format", "json"],
+        &[
+            "reports",
+            "breadcrumbs",
+            "--file",
+            "crumbs.bsb",
+            "--format",
+            "json",
+        ],
     );
     assert_eq!(run_format.code, 0, "{}", run_format.stderr);
     let printed: Value = serde_json::from_str(&run_format.stdout).unwrap();
@@ -180,8 +281,8 @@ fn json_prints_the_normalized_model() {
         printed["entries"][1],
         json!({
             "kind": "log",
-            "timeMs": 1_796_650_002_500_i64,
-            "lastTimeMs": 1_796_650_004_500_i64,
+            "timeMs": 2_500,
+            "lastTimeMs": 4_500,
             "repeat": 3,
             "level": "warning",
             "category": "console",
@@ -190,14 +291,14 @@ fn json_prints_the_normalized_model() {
             "truncated": false,
         })
     );
-    assert_eq!(printed["file"], "electron.ndjson");
-    assert_eq!(printed["endMs"], 1_796_650_006_000_i64);
-    assert_eq!(printed["invalidEntries"], 3);
-    assert_eq!(printed["entries"].as_array().unwrap().len(), 4);
+    assert_eq!(printed["file"], "crumbs.bsb");
+    assert_eq!(printed["endMs"], 4_500);
+    assert_eq!(printed["invalidEntries"], 0);
+    assert_eq!(printed["entries"].as_array().unwrap().len(), 3);
 
     let run_json = run(
         dir.path(),
-        &["--json", "reports", "breadcrumbs", "--file", file],
+        &["--json", "reports", "breadcrumbs", "--file", "crumbs.bsb"],
     );
     assert_eq!(run_json.stdout, run_format.stdout);
 }
@@ -214,10 +315,10 @@ fn an_archive_is_read_and_a_replay_frame_after_the_last_entry_is_the_end() {
         zip_of(&[
             ("app.dmp", b"MDMP"),
             (
-                "bugsplat-breadcrumbs.bsb",
+                "breadcrumbs.bsb",
                 &std::fs::read(fixture("basic.bsb")).unwrap(),
             ),
-            ("bugsplat-replay.bsr", &replay),
+            ("replay.bsr", &replay),
         ]),
     )
     .unwrap();
@@ -227,7 +328,7 @@ fn an_archive_is_read_and_a_replay_frame_after_the_last_entry_is_the_end() {
     );
     assert_eq!(run.code, 0, "{}", run.stderr);
     let printed: Value = serde_json::from_str(&run.stdout).unwrap();
-    assert_eq!(printed["file"], "bugsplat-breadcrumbs.bsb");
+    assert_eq!(printed["file"], "breadcrumbs.bsb");
     assert!(
         printed["endMs"].as_f64().unwrap() > 1_796_650_007_400.0,
         "{}",
@@ -239,44 +340,22 @@ fn an_archive_is_read_and_a_replay_frame_after_the_last_entry_is_the_end() {
 fn control_characters_from_the_app_are_escaped() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
-        dir.path().join("crumbs.ndjson"),
-        "{\"kind\":\"header\",\"format\":\"bugsplat-breadcrumbs\",\"version\":1}\n\
-         {\"kind\":\"log\",\"timeMs\":1000,\"category\":\"\\u001b[2J\",\"message\":\"a\\nb\\u001b]0;title\\u0007\"}\n",
+        dir.path().join("crumbs.bsb"),
+        bsb(&[Crumb {
+            category: "\u{1b}[2J",
+            ..crumb(1_000_000, "a\nb\u{1b}]0;title\u{7}")
+        }]),
     )
     .unwrap();
     let run = run(
         dir.path(),
-        &["reports", "breadcrumbs", "--file", "crumbs.ndjson"],
+        &["reports", "breadcrumbs", "--file", "crumbs.bsb"],
     );
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
         "-0.000s  info     log         \\u{1b}[2J  a\\nb\\u{1b}]0;title\\u{7}\n"
     );
-}
-
-#[test]
-fn an_ndjson_file_with_a_byte_order_mark_is_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let plain = std::fs::read(fixture("electron.ndjson")).unwrap();
-    let marked = [b"\xEF\xBB\xBF", plain.as_slice()].concat();
-    std::fs::write(dir.path().join("plain.ndjson"), &plain).unwrap();
-    std::fs::write(dir.path().join("marked.ndjson"), &marked).unwrap();
-    std::fs::write(
-        dir.path().join("report.zip"),
-        zip_of(&[("bugsplat-breadcrumbs.ndjson", &marked)]),
-    )
-    .unwrap();
-    let expected = run(
-        dir.path(),
-        &["reports", "breadcrumbs", "--file", "plain.ndjson"],
-    );
-    assert!(!expected.stdout.is_empty());
-    for file in ["marked.ndjson", "report.zip"] {
-        let marked = run(dir.path(), &["reports", "breadcrumbs", "--file", file]);
-        assert_eq!(marked.code, 0, "{file}: {}", marked.stderr);
-        assert_eq!(marked.stdout, expected.stdout, "{file}");
-    }
 }
 
 /// Windows doesn't allow control characters in file names.
@@ -298,15 +377,12 @@ fn control_characters_in_the_file_name_are_escaped() {
 #[test]
 fn a_reader_that_closes_the_pipe_early_is_not_a_failure() {
     let dir = tempfile::tempdir().unwrap();
-    let mut crumbs =
-        "{\"kind\":\"header\",\"format\":\"bugsplat-breadcrumbs\",\"version\":1}\n".to_string();
-    for time in 0..20_000 {
-        crumbs += &format!("{{\"kind\":\"log\",\"timeMs\":{time},\"message\":\"a log line\"}}\n");
-    }
-    std::fs::write(dir.path().join("crumbs.ndjson"), crumbs).unwrap();
+    let message = "a log line that is long enough to fill the pipe before the reader closes it";
+    let crumbs: Vec<Crumb> = (0..4096).map(|time| crumb(time * 1000, message)).collect();
+    std::fs::write(dir.path().join("crumbs.bsb"), bsb(&crumbs)).unwrap();
     for format in ["text", "json"] {
         let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("bugsplat"))
-            .args(["reports", "breadcrumbs", "--file", "crumbs.ndjson"])
+            .args(["reports", "breadcrumbs", "--file", "crumbs.bsb"])
             .args(["--format", format])
             .env("BUGSPLAT_TOKEN_STORE", "file")
             .env(
@@ -469,7 +545,7 @@ async fn a_crash_id_downloads_the_archive_and_prints_its_breadcrumbs() {
     let archive = zip_of(&[
         ("upload_file_minidump", b"MDMP"),
         (
-            "bugsplat-breadcrumbs.bsb",
+            "breadcrumbs.bsb",
             &std::fs::read(fixture("basic.bsb")).unwrap(),
         ),
     ]);
@@ -489,7 +565,7 @@ async fn a_crash_id_downloads_the_archive_and_prints_its_breadcrumbs() {
     let empty = std::fs::read(fixture("empty.bsb")).unwrap();
     for archive in [
         zip_of(&[("app.dmp", b"MDMP")]),
-        zip_of(&[("app.dmp", b"MDMP"), ("bugsplat-breadcrumbs.bsb", &empty)]),
+        zip_of(&[("app.dmp", b"MDMP"), ("breadcrumbs.bsb", &empty)]),
     ] {
         let server = server_linking_an_archive(archive).await;
         let run = run_against(&server, &["reports", "breadcrumbs", "42"]).await;

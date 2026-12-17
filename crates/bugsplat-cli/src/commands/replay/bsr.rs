@@ -1,4 +1,4 @@
-//! Reader for `bugsplat-replay.bsr`, the BSR1 ring of JPEG frames the game engine SDKs attach
+//! Reader for `replay.bsr`, the BSR1 ring of JPEG frames the game engine SDKs attach
 //! to a crash report. It implements the format's reader rule and nothing more: the blob comes
 //! from a crashed process, so every field is checked before it is used.
 

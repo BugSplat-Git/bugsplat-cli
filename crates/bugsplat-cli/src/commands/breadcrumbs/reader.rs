@@ -1,6 +1,5 @@
-//! Reader for the breadcrumb files SDKs attach to a crash report: `bugsplat-breadcrumbs.bsb`, the
-//! BSB1 ring of breadcrumbs and log lines from the game engine and native SDKs, and Electron's
-//! `bugsplat-breadcrumbs.ndjson`. It implements the formats' reader rule and nothing more: a
+//! Reader for the breadcrumb file SDKs attach to a crash report: `breadcrumbs.bsb`, the BSB1 ring
+//! of breadcrumbs and log lines. It implements the format's reader rule and nothing more: a
 //! `.bsb` comes from a crashed process, so every field is checked before it is used.
 
 use serde::{Serialize, Serializer};
@@ -44,11 +43,10 @@ pub struct Breadcrumbs {
     #[serde(serialize_with = "milliseconds")]
     pub session_start_ms: f64,
     pub session_id: String,
-    /// Slots, or ndjson lines, that fail the reader rule: torn, corrupt or cut off.
+    /// Slots that fail the reader rule: torn, corrupt or cut off.
     pub invalid_entries: usize,
     pub skipped_lanes: usize,
-    /// By time. At equal times a BSB1 file puts breadcrumbs before log lines, then entry number;
-    /// an ndjson file keeps its own line order, as the web app's reader does.
+    /// By time; at equal times breadcrumbs come before log lines, then by entry number.
     pub entries: Vec<Entry>,
 }
 
@@ -172,100 +170,6 @@ fn read_slot(slot: &[u8], seq: u32, kind: Kind) -> Option<(Entry, u32)> {
     Some((entry, seq / 2))
 }
 
-/// Editors and some tools put a byte order mark at the start of a UTF-8 file.
-pub fn without_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
-}
-
-/// `None` when `bytes` is not a breadcrumb ndjson file.
-pub fn read_ndjson(bytes: &[u8]) -> Option<Breadcrumbs> {
-    let text = String::from_utf8_lossy(without_bom(bytes));
-    let mut lines = text.split('\n');
-    let header: Value = serde_json::from_str(lines.next()?).ok()?;
-    if header.get("kind")?.as_str()? != "header"
-        || header.get("format")?.as_str()? != "bugsplat-breadcrumbs"
-        || header.get("version")?.as_f64()? != 1.0
-    {
-        return None;
-    }
-
-    let mut entries = Vec::new();
-    let mut invalid_entries = 0;
-    for (number, line) in lines.enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        match serde_json::from_str::<Value>(line)
-            .ok()
-            .and_then(ndjson_entry)
-        {
-            Some(entry) => entries.push((entry, number)),
-            None => invalid_entries += 1,
-        }
-    }
-    entries.sort_by(|(a, a_line), (b, b_line)| {
-        a.time_ms.total_cmp(&b.time_ms).then(a_line.cmp(b_line))
-    });
-
-    let string = |key: &str| {
-        header
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string()
-    };
-    Some(Breadcrumbs {
-        sdk: string("sdk"),
-        sdk_version: string("sdkVersion"),
-        session_start_ms: header
-            .get("sessionStartMs")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0),
-        session_id: String::new(),
-        invalid_entries,
-        skipped_lanes: 0,
-        entries: entries.into_iter().map(|(entry, _)| entry).collect(),
-    })
-}
-
-fn ndjson_entry(mut item: Value) -> Option<Entry> {
-    let kind = match item.get("kind")?.as_str()? {
-        "breadcrumb" => Kind::Breadcrumb,
-        "log" => Kind::Log,
-        _ => return None,
-    };
-    let time_ms = item.get("timeMs")?.as_f64()?;
-    let message = item.get("message")?.as_str()?.to_string();
-    let level = item.get("level").and_then(Value::as_str);
-    Some(Entry {
-        kind,
-        time_ms,
-        last_time_ms: item
-            .get("lastTimeMs")
-            .and_then(Value::as_f64)
-            .unwrap_or(time_ms),
-        repeat: item
-            .get("repeat")
-            .and_then(Value::as_u64)
-            .and_then(|repeat| u32::try_from(repeat).ok())
-            .filter(|&repeat| repeat >= 1)
-            .unwrap_or(1),
-        level: LEVELS
-            .into_iter()
-            .find(|&known| Some(known) == level)
-            .unwrap_or("info"),
-        category: category_or_default(
-            item.get("category")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-        ),
-        message,
-        data: object(item.get_mut("data").map(Value::take)),
-        truncated: item.get("truncated").and_then(Value::as_bool) == Some(true),
-    })
-}
-
 fn object(value: Option<Value>) -> Option<Map<String, Value>> {
     match value {
         Some(Value::Object(map)) => Some(map),
@@ -349,12 +253,7 @@ mod tests {
     }
 
     fn read(path: &Path) -> Option<Breadcrumbs> {
-        let bytes = std::fs::read(path).unwrap();
-        if path.extension().is_some_and(|e| e == "ndjson") {
-            read_ndjson(&bytes)
-        } else {
-            read_bsb(&bytes)
-        }
+        read_bsb(&std::fs::read(path).unwrap())
     }
 
     /// The golden JSON in the normalized model: Unix milliseconds, and without the seq the
@@ -433,13 +332,10 @@ mod tests {
         let mut files: Vec<PathBuf> = std::fs::read_dir(fixtures())
             .unwrap()
             .map(|entry| entry.unwrap().path())
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|e| e == "bsb" || e == "ndjson")
-            })
+            .filter(|path| path.extension().is_some_and(|e| e == "bsb"))
             .collect();
         files.sort();
-        assert_eq!(files.len(), 14);
+        assert_eq!(files.len(), 13);
         for path in files {
             assert_eq!(actual(read(&path)), expected(&path), "{}", path.display());
         }
@@ -468,20 +364,6 @@ mod tests {
             serde_json::to_value(&entry).unwrap()["timeMs"],
             json!(1_796_650_001_000.25)
         );
-    }
-
-    #[test]
-    fn an_ndjson_entry_keeps_its_truncated_mark() {
-        let file = concat!(
-            r#"{"kind":"header","format":"bugsplat-breadcrumbs","version":1}"#,
-            "\n",
-            r#"{"kind":"breadcrumb","timeMs":1,"message":"a","truncated":true}"#,
-            "\n",
-            r#"{"kind":"log","timeMs":2,"message":"b"}"#,
-        );
-        let read = read_ndjson(file.as_bytes()).unwrap();
-        let marks: Vec<bool> = read.entries.iter().map(|e| e.truncated).collect();
-        assert_eq!(marks, [true, false]);
     }
 
     fn with(blob: &[u8], at: usize, bytes: &[u8]) -> Vec<u8> {
@@ -517,16 +399,6 @@ mod tests {
             1,
             "only the slots fully present"
         );
-
-        for text in [
-            "",
-            "\n",
-            r#"{"kind":"header","format":"bugsplat-breadcrumbs","version":2}"#,
-            r#"{"kind":"header","format":"other","version":1}"#,
-            r#"{"kind":"breadcrumb","timeMs":1,"message":"m"}"#,
-        ] {
-            assert!(read_ndjson(text.as_bytes()).is_none(), "{text}");
-        }
     }
 
     /// The golden `stale-seq` file holds one such copy; this builds another from a writer's output:

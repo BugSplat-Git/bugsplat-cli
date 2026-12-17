@@ -257,7 +257,7 @@ fn ndjson_entry(mut item: Value) -> Option<Entry> {
         ),
         message,
         data: object(item.get_mut("data").map(Value::take)),
-        truncated: false,
+        truncated: item.get("truncated").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -463,6 +463,20 @@ mod tests {
             serde_json::to_value(&entry).unwrap()["timeMs"],
             json!(1_796_650_001_000.25)
         );
+    }
+
+    #[test]
+    fn an_ndjson_entry_keeps_its_truncated_mark() {
+        let file = concat!(
+            r#"{"kind":"header","format":"bugsplat-breadcrumbs","version":1}"#,
+            "\n",
+            r#"{"kind":"breadcrumb","timeMs":1,"message":"a","truncated":true}"#,
+            "\n",
+            r#"{"kind":"log","timeMs":2,"message":"b"}"#,
+        );
+        let read = read_ndjson(file.as_bytes()).unwrap();
+        let marks: Vec<bool> = read.entries.iter().map(|e| e.truncated).collect();
+        assert_eq!(marks, [true, false]);
     }
 
     fn with(blob: &[u8], at: usize, bytes: &[u8]) -> Vec<u8> {

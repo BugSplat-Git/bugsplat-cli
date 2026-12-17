@@ -30,7 +30,10 @@ const LEGACY: &str = "This replay was recorded by a pre-release SDK in a format 
 Examples:
   bugsplat reports replay 42                    write crash-42-replay.html
   bugsplat reports replay 42 --format frames    write crash-42-replay/ with frame-NNN-<time>.jpg files and frames.json
-  bugsplat reports replay --file report.zip -o replay.html")]
+  bugsplat reports replay --file report.zip -o replay.html
+
+Replay is experimental: this command and the file format may change. The frames are
+screenshots and can contain personal data.")]
 pub struct Args {
     /// Crash id, from `reports list` or `groups get`
     #[arg(required_unless_present = "file", conflicts_with = "file")]

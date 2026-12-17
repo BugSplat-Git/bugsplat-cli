@@ -20,7 +20,10 @@ use crate::output;
 Examples:
   bugsplat reports breadcrumbs 42                              one line per entry, oldest first
   bugsplat reports breadcrumbs 42 --format json                the entries in the normalized model
-  bugsplat reports breadcrumbs --file bugsplat-breadcrumbs.bsb a file on disk, with no network")]
+  bugsplat reports breadcrumbs --file bugsplat-breadcrumbs.bsb a file on disk, with no network
+
+Breadcrumbs are experimental: this command and the file format may change. They include log
+lines and can contain personal data.")]
 pub struct Args {
     /// Crash id, from `reports list` or `groups get`
     #[arg(required_unless_present = "file", conflicts_with = "file")]

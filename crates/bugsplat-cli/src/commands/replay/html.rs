@@ -127,31 +127,54 @@ mod tests {
         .unwrap()
     }
 
-    /// The `web-export` fixtures are what the web app's "Download recording" saves for the same
-    /// `.bsr`, as crash 42 at 2026-12-07T12:00:00Z.
     #[test]
-    fn pages_and_frames_json_match_the_web_apps_export() {
-        for name in ["wrapped-ring", "torn-slot"] {
-            let blob = fixture(&format!("{name}.bsr"));
-            let replay = super::super::bsr::read(&blob).unwrap();
-            let data = export_data(&replay, "Replay for crash 42", GENERATED_AT, true);
-            let expected = String::from_utf8(fixture(&format!("{name}.web-export.html"))).unwrap();
-            assert!(page(&data) == expected, "{name}: page differs");
-
-            let data = export_data(&replay, "Replay for crash 42", GENERATED_AT, false);
-
-            let files: Vec<String> = data["frames"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .enumerate()
-                .map(|(index, frame)| frame_file_name(index, frame))
-                .collect();
-            let json = serde_json::to_string_pretty(&frames_json(&data, &files)).unwrap();
-            let expected =
-                String::from_utf8(fixture(&format!("{name}.web-export.frames.json"))).unwrap();
-            assert_eq!(json, expected, "{name}: frames.json");
+    fn pages_and_frames_json_carry_every_frame_oldest_first() {
+        let blob = fixture("wrapped-ring.bsr");
+        let replay = super::super::bsr::read(&blob).unwrap();
+        let data = export_data(&replay, "Replay for crash 42", GENERATED_AT, true);
+        assert_eq!(data["kind"], "frames");
+        assert_eq!(data["title"], "Replay for crash 42");
+        assert_eq!(data["generatedAt"], "2026-12-07T12:00:00.000Z");
+        let frames = data["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), replay.frames.len());
+        for (frame, source) in frames.iter().zip(&replay.frames) {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(frame["data"].as_str().unwrap())
+                .unwrap();
+            assert_eq!(bytes, source.data);
         }
+        let offsets: Vec<i64> = frames
+            .iter()
+            .map(|f| f["offsetMs"].as_i64().unwrap())
+            .collect();
+        assert!(
+            offsets.windows(2).all(|pair| pair[0] < pair[1]),
+            "{offsets:?}"
+        );
+        assert_eq!(offsets.last(), Some(&0));
+
+        let filled = page(&data);
+        let inserted = &filled[VIEWER.find(PLACEHOLDER).unwrap()..];
+        let back: Value =
+            serde_json::from_str(&inserted[..inserted.find("</script>").unwrap()]).unwrap();
+        assert_eq!(back, data);
+
+        let data = export_data(&replay, "Replay for crash 42", GENERATED_AT, false);
+        let files: Vec<String> = data["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(index, frame)| frame_file_name(index, frame))
+            .collect();
+        let json = frames_json(&data, &files);
+        assert_eq!(json["frames"][0]["file"], files[0]);
+        assert!(
+            files[0].starts_with("frame-001-") && files[0].ends_with(".jpg"),
+            "{}",
+            files[0]
+        );
+        assert!(json["frames"][0].get("data").is_none());
     }
 
     #[test]

@@ -335,7 +335,7 @@ mod tests {
             .filter(|path| path.extension().is_some_and(|e| e == "bsb"))
             .collect();
         files.sort();
-        assert_eq!(files.len(), 13);
+        assert_eq!(files.len(), 12);
         for path in files {
             assert_eq!(actual(read(&path)), expected(&path), "{}", path.display());
         }

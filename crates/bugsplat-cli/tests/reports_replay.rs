@@ -315,7 +315,7 @@ fn an_rrweb_recording_is_not_a_replay() {
     let manifest = run(dir.path(), &["reports", "replay", "--file", "manifest.zip"]);
     assert_eq!(manifest.code, 1);
     assert!(
-        manifest.stderr.contains("crash's page"),
+        manifest.stderr.contains("no longer plays"),
         "{}",
         manifest.stderr
     );

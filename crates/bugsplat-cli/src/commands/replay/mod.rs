@@ -22,6 +22,7 @@ use crate::output;
 
 const MAX_ARCHIVE: u64 = 4 * 1024 * 1024 * 1024;
 
+const RRWEB: &str = "This replay is an rrweb recording from an earlier Electron SDK, which BugSplat no longer plays. Electron SDKs now record screenshot frames, which this command saves.";
 const LEGACY: &str = "This replay was recorded by a pre-release SDK in a format the CLI doesn't read. Watch it on the crash's page in BugSplat.";
 
 #[derive(Debug, ClapArgs)]
@@ -84,6 +85,9 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
     if let Some(blob) = &files.bsr {
         return write_frames(blob, &output, &args, ctx);
     }
+    if files.legacy_frames == 0 && is_rrweb_manifest(files.manifest.as_deref()) {
+        return Err(Error::Other(RRWEB.to_string()).into());
+    }
     if files.manifest.is_some() || files.legacy_frames > 0 {
         return Err(Error::Other(LEGACY.to_string()).into());
     }
@@ -92,6 +96,12 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
         None => format!("Crash {}", args.id.unwrap_or_default()),
     };
     Err(Error::Other(format!("{from} has no replay.")).into())
+}
+
+fn is_rrweb_manifest(manifest: Option<&[u8]>) -> bool {
+    manifest
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .is_some_and(|m| m.get("format").and_then(Value::as_str) == Some("rrweb"))
 }
 
 fn default_output(args: &Args) -> PathBuf {

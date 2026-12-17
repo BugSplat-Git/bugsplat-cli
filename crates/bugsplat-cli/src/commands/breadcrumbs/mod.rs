@@ -84,7 +84,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
     let Some(breadcrumbs) = read else {
         return Err(Error::Other(format!(
             "{} is damaged or not a breadcrumb file.",
-            found.file
+            clean(&found.file)
         ))
         .into());
     };
@@ -110,10 +110,10 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
     if !ctx.config.quiet {
         eprintln!("{}", summary(&found.file, &breadcrumbs, end_ms));
     }
-    for line in lines(&breadcrumbs.entries, end_ms.unwrap_or_default()) {
-        println!("{line}");
+    if breadcrumbs.entries.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    output::print_text(&lines(&breadcrumbs.entries, end_ms.unwrap_or_default()).join("\n"))
 }
 
 fn read_file(path: &Path) -> anyhow::Result<Found> {
@@ -124,7 +124,10 @@ fn read_file(path: &Path) -> anyhow::Result<Found> {
         .and_then(|mut file| file.read(&mut start))
         .map_err(unreadable)?;
     let start = &start[..read];
-    let json = start.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{');
+    let json = reader::without_bom(start)
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        == Some(&b'{');
     if reader::is_bsb(start) || json {
         let mut bytes = Vec::new();
         File::open(path)
@@ -180,7 +183,8 @@ fn summary(file: &str, breadcrumbs: &Breadcrumbs, end_ms: Option<f64>) -> String
             .count()
     };
     let mut text = format!(
-        "{file}: {} {}, {} log {}",
+        "{}: {} {}, {} log {}",
+        clean(file),
         count(Kind::Breadcrumb),
         plural(count(Kind::Breadcrumb), "breadcrumb"),
         count(Kind::Log),
@@ -254,19 +258,18 @@ fn lines(entries: &[Entry], end_ms: f64) -> Vec<String> {
         .collect()
 }
 
-/// The text comes from the app that crashed: escape anything that could move the cursor or
-/// restyle the terminal.
+/// The text comes from the app that crashed, or is a file's name: escape anything that could
+/// move the cursor or restyle the terminal.
 fn clean(text: &str) -> String {
-    text.chars()
-        .flat_map(|c| {
-            let escaped: Vec<char> = if c.is_control() {
-                c.escape_default().collect()
-            } else {
-                vec![c]
-            };
-            escaped
-        })
-        .collect()
+    let mut cleaned = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            cleaned.extend(c.escape_default());
+        } else {
+            cleaned.push(c);
+        }
+    }
+    cleaned
 }
 
 #[cfg(test)]

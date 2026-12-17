@@ -2,15 +2,13 @@
 //! tool's arguments from flags, and printing its result.
 //! https://github.com/BugSplat-Git/bugsplat-cli/issues/4
 
-use std::io::{ErrorKind, Write};
-
 use bugsplat_core::Error;
 use bugsplat_mcp_client::{McpClient, Tool, ToolResult};
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value, json};
 
 use crate::context::Context;
-use crate::output::print_json;
+use crate::output::{print_json, print_text};
 
 pub(crate) const FILTER_HELP: &str = "\
 Filters:
@@ -447,16 +445,6 @@ fn json_output(result: ToolResult, asked_for_json: bool) -> Value {
         return document;
     }
     json!({"text": result.text})
-}
-
-fn print_text(text: &str) -> anyhow::Result<()> {
-    let mut stdout = std::io::stdout().lock();
-    let newline = if text.ends_with('\n') { "" } else { "\n" };
-    match write!(stdout, "{text}{newline}").and_then(|()| stdout.flush()) {
-        // `bugsplat reports list | head` closes the pipe early; that is not a failure.
-        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
-        other => Ok(other?),
-    }
 }
 
 #[cfg(test)]

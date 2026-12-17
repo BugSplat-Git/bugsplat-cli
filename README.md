@@ -90,7 +90,7 @@ bugsplat reports replay --file report.zip -o r.html # a crash report archive (.z
 bugsplat --json reports replay 42                   # also print frames, start, end, durationSeconds, invalidSlots
 ```
 
-The page and the frames are the same ones the crash's page in BugSplat saves with Download recording, and the page makes no network requests. An existing page or folder of frames is only replaced with `--force`.
+The frames and the player are the same ones the crash's page in BugSplat saves with Download recording. That page also lists the breadcrumbs, which this one leaves out; `bugsplat reports breadcrumbs` prints them. The page makes no network requests. An existing page or folder of frames is only replaced with `--force`.
 
 ## Breadcrumbs
 

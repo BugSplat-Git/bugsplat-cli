@@ -256,6 +256,76 @@ fn control_characters_from_the_app_are_escaped() {
 }
 
 #[test]
+fn an_ndjson_file_with_a_byte_order_mark_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = std::fs::read(fixture("electron.ndjson")).unwrap();
+    let marked = [b"\xEF\xBB\xBF", plain.as_slice()].concat();
+    std::fs::write(dir.path().join("plain.ndjson"), &plain).unwrap();
+    std::fs::write(dir.path().join("marked.ndjson"), &marked).unwrap();
+    std::fs::write(
+        dir.path().join("report.zip"),
+        zip_of(&[("bugsplat-breadcrumbs.ndjson", &marked)]),
+    )
+    .unwrap();
+    let expected = run(
+        dir.path(),
+        &["reports", "breadcrumbs", "--file", "plain.ndjson"],
+    );
+    assert!(!expected.stdout.is_empty());
+    for file in ["marked.ndjson", "report.zip"] {
+        let marked = run(dir.path(), &["reports", "breadcrumbs", "--file", file]);
+        assert_eq!(marked.code, 0, "{file}: {}", marked.stderr);
+        assert_eq!(marked.stdout, expected.stdout, "{file}");
+    }
+}
+
+/// Windows doesn't allow control characters in file names.
+#[cfg(unix)]
+#[test]
+fn control_characters_in_the_file_name_are_escaped() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("a\u{1b}[2J.bsb", "basic.bsb"),
+        ("b\u{1b}[2J.bsb", "bad-header-crc.bsb"),
+    ] {
+        std::fs::copy(fixture(source), dir.path().join(name)).unwrap();
+        let run = run(dir.path(), &["reports", "breadcrumbs", "--file", name]);
+        assert!(!run.stderr.contains('\u{1b}'), "{:?}", run.stderr);
+        assert!(run.stderr.contains("\\u{1b}[2J.bsb"), "{:?}", run.stderr);
+    }
+}
+
+#[test]
+fn a_reader_that_closes_the_pipe_early_is_not_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut crumbs =
+        "{\"kind\":\"header\",\"format\":\"bugsplat-breadcrumbs\",\"version\":1}\n".to_string();
+    for time in 0..20_000 {
+        crumbs += &format!("{{\"kind\":\"log\",\"timeMs\":{time},\"message\":\"a log line\"}}\n");
+    }
+    std::fs::write(dir.path().join("crumbs.ndjson"), crumbs).unwrap();
+    for format in ["text", "json"] {
+        let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("bugsplat"))
+            .args(["reports", "breadcrumbs", "--file", "crumbs.ndjson"])
+            .args(["--format", format])
+            .env("BUGSPLAT_TOKEN_STORE", "file")
+            .env(
+                "BUGSPLAT_CONFIG_DIR",
+                std::env::temp_dir().join("bugsplat-cli-tests"),
+            )
+            .current_dir(dir.path())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let run = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(0), "{format}: {stderr}");
+    }
+}
+
+#[test]
 fn missing_or_damaged_breadcrumbs_are_errors() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(

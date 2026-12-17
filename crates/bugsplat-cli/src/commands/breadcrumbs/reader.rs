@@ -172,9 +172,14 @@ fn read_slot(slot: &[u8], seq: u32, kind: Kind) -> Option<(Entry, u32)> {
     Some((entry, seq / 2))
 }
 
+/// Editors and some tools put a byte order mark at the start of a UTF-8 file.
+pub fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
 /// `None` when `bytes` is not a breadcrumb ndjson file.
 pub fn read_ndjson(bytes: &[u8]) -> Option<Breadcrumbs> {
-    let text = String::from_utf8_lossy(bytes);
+    let text = String::from_utf8_lossy(without_bom(bytes));
     let mut lines = text.split('\n');
     let header: Value = serde_json::from_str(lines.next()?).ok()?;
     if header.get("kind")?.as_str()? != "header"

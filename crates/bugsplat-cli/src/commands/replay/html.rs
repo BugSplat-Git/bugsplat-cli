@@ -1,6 +1,6 @@
-//! The offline viewer BugSplat's web app also uses, so a page saved by either is the same. The
-//! template's Content-Security-Policy pins its script by hash: it is embedded byte for byte and
-//! only the data placeholder is replaced.
+//! The offline viewer BugSplat's web app also uses, without its breadcrumbs list. The template's
+//! Content-Security-Policy pins its script by hash: it is embedded byte for byte and only the
+//! data placeholder is replaced.
 
 use base64::Engine;
 use serde_json::{Value, json};

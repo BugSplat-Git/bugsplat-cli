@@ -1,63 +1,60 @@
 # Changelog
 
-Changes in each release of the BugSplat CLI that affect people who use `bugsplat`. The release workflow copies a version's section into its GitHub Release.
+Changes that affect people who use `bugsplat`. Each version's section becomes the notes of its GitHub Release.
 
 ## v0.5.0
 
-### Features
+**New**
 
-- `bugsplat reports list --environment` filters crash reports by the runtime environment the SDK reported, such as the operating system or Node.js version. It takes a pattern such as `'Windows 11*'`, several values, or an object of operators such as `'{"startsWith":"Node.js"}'`. ([#66](https://github.com/BugSplat-Git/bugsplat-cli/pull/66))
+- **Filter reports by environment.** `bugsplat reports list --environment 'Windows 11*'` lists the reports whose SDK reported a matching runtime environment. ([#66](https://github.com/BugSplat-Git/bugsplat-cli/pull/66))
 
-### Fixes
+**Fixed**
 
-- `bugsplat symbols upload` and `bugsplat symbols delete` try again when BugSplat answers 401 to a token it just issued for a Client ID and Client Secret. Previously, the first 401 failed the whole command. ([#68](https://github.com/BugSplat-Git/bugsplat-cli/pull/68))
+- **Symbol uploads retry a refused token.** `symbols upload` and `symbols delete` try again when BugSplat answers 401 to a token it just issued for a Client ID and Client Secret. ([#68](https://github.com/BugSplat-Git/bugsplat-cli/pull/68))
 
 ## v0.4.0
 
-### Features
+**New**
 
-- `bugsplat databases create <name>` creates a database. Add `--from <database>` to copy settings from an existing one. ([#61](https://github.com/BugSplat-Git/bugsplat-cli/pull/61))
-- `bugsplat logout` asks BugSplat to end the session, in addition to deleting it from your machine. If BugSplat can't be reached, `logout` still deletes the local session and prints a warning. ([#55](https://github.com/BugSplat-Git/bugsplat-cli/pull/55))
+- **Create a database.** `bugsplat databases create <name>` creates one, and `--from <database>` copies the settings of an existing one. ([#61](https://github.com/BugSplat-Git/bugsplat-cli/pull/61))
+- **Logout ends the session on the server.** If BugSplat can't be reached, `bugsplat logout` still deletes the local session and prints a warning. ([#55](https://github.com/BugSplat-Git/bugsplat-cli/pull/55))
 
-### Fixes
+**Fixed**
 
-- The CLI refuses an `http://` API URL unless the host is `localhost` or a loopback address, so a mistyped URL can't send your credentials unencrypted. If you set `--api-url`, `BUGSPLAT_API_URL`, or `BUGSPLAT_HOST` to any other `http://` address, change it to `https://`. ([#60](https://github.com/BugSplat-Git/bugsplat-cli/pull/60))
+- **Credentials stay off plain HTTP.** The API URL has to use `https://`, except for `localhost` and loopback addresses. If you set `--api-url`, `BUGSPLAT_API_URL`, or `BUGSPLAT_HOST` to another `http://` address, change it. ([#60](https://github.com/BugSplat-Git/bugsplat-cli/pull/60))
 
 ## v0.3.0
 
-### Features
+**New**
 
-- `bugsplat feedback create` posts a User Feedback report, with an optional description, user, email, attributes, and attached files. ([#53](https://github.com/BugSplat-Git/bugsplat-cli/pull/53))
-- `bugsplat reports upload` posts a crash file, such as a minidump or an Apple crash report. With `--stack-trace` and `--type javascript`, it posts an error from the text of a JavaScript stack trace. ([#53](https://github.com/BugSplat-Git/bugsplat-cli/pull/53))
-- The macOS binaries are signed with BugSplat's Developer ID certificate. The signature identifies `bugsplat` the same way in every signed version, which macOS uses to decide whether an upgraded `bugsplat` can read your stored session without asking for your password. ([#31](https://github.com/BugSplat-Git/bugsplat-cli/pull/31))
+- **Post user feedback.** `bugsplat feedback create` posts a User Feedback report, with attributes and attached files if you want them. ([#53](https://github.com/BugSplat-Git/bugsplat-cli/pull/53))
+- **Post crash files.** `bugsplat reports upload` posts a minidump, an Apple crash report, or another crash file. It also posts JavaScript errors from a stack trace. ([#53](https://github.com/BugSplat-Git/bugsplat-cli/pull/53))
+- **Signed macOS binaries.** They carry BugSplat's Developer ID signature, which stays the same across versions, so macOS can recognize an upgraded `bugsplat` when it reads your stored session. ([#31](https://github.com/BugSplat-Git/bugsplat-cli/pull/31))
 
 ## v0.2.0
 
-### Breaking changes
+**Breaking**
 
-- There is no Windows arm64 build. On Windows on Arm, the npm package and the PowerShell installer install the x64 build, which Windows 11 runs under emulation. Windows 10 on Arm can't run it. ([#44](https://github.com/BugSplat-Git/bugsplat-cli/pull/44))
+- **No Windows arm64 build.** Windows on Arm gets the x64 build, which runs on Windows 11 but not on Windows 10. ([#44](https://github.com/BugSplat-Git/bugsplat-cli/pull/44))
 
-### Features
+**New**
 
-- `bugsplat symbols upload` uploads WebAssembly function-name maps and source maps under the build id of the `.wasm` file beside them, so each build keeps its own symbols even when the version number doesn't change. Link with `-Wl,--build-id` to give the `.wasm` a build id. ([#45](https://github.com/BugSplat-Git/bugsplat-cli/pull/45))
-- `bugsplat symbols info` and `bugsplat symbols find` recognize the build id of a `.wasm` file. ([#45](https://github.com/BugSplat-Git/bugsplat-cli/pull/45))
-- The Windows executable and the PowerShell installer are signed. ([#44](https://github.com/BugSplat-Git/bugsplat-cli/pull/44))
+- **WebAssembly symbols by build.** `symbols upload` stores name maps and source maps under the build id of the `.wasm` beside them, so builds that share a version keep their own symbols. Link with `-Wl,--build-id`. ([#45](https://github.com/BugSplat-Git/bugsplat-cli/pull/45))
+- **WebAssembly build ids.** `symbols info` and `symbols find` recognize them. ([#45](https://github.com/BugSplat-Git/bugsplat-cli/pull/45))
+- **Signed Windows files.** The executable and the PowerShell installer are signed. ([#44](https://github.com/BugSplat-Git/bugsplat-cli/pull/44))
 
-### Fixes
+**Fixed**
 
-- `.sym` files are named after the module on their `MODULE` line, so symbols match modules with a dot in their name, such as `addon.node`. If you uploaded symbols for such a module with v0.1.0, upload them again. ([#43](https://github.com/BugSplat-Git/bugsplat-cli/pull/43))
-- A `.sym` file generated from a `.dSYM` or its Mach-O binary combines both when they are next to each other or converted together, so it has function names, line numbers, and the unwind data that complete call stacks need. ([#39](https://github.com/BugSplat-Git/bugsplat-cli/pull/39))
-- `bugsplat symbols find --debug-id` matches a UUID and its Breakpad id, with or without dashes. ([#38](https://github.com/BugSplat-Git/bugsplat-cli/pull/38))
+- **Modules with a dot in their name.** Symbols for modules such as `addon.node` now match. If you uploaded them with v0.1.0, upload them again. ([#43](https://github.com/BugSplat-Git/bugsplat-cli/pull/43))
+- **Complete call stacks on macOS.** `.sym` files combine a `.dSYM` with its Mach-O binary, so they have function names, line numbers, and unwind data. ([#39](https://github.com/BugSplat-Git/bugsplat-cli/pull/39))
+- **Breakpad ids in `symbols find`.** `--debug-id` matches a UUID and its Breakpad id, with or without dashes. ([#38](https://github.com/BugSplat-Git/bugsplat-cli/pull/38))
 
 ## v0.1.0
 
-The first release of `bugsplat`, a command line for BugSplat crash reporting.
+**The first release of the BugSplat command line**
 
-### Features
-
-- `bugsplat login` signs you in through your browser. In CI, use an OAuth Client ID and Client Secret.
-- `bugsplat reports`, `groups`, `versions`, and `databases` read your crash data. You can also reprocess a report and change a crash group's status.
-- `bugsplat defects` files a crash group as a defect in your issue tracker, or links it to a defect that already exists.
-- `bugsplat symbols` finds the symbol files a crash needs on your disk, uploads and deletes them, and generates Breakpad `.sym` files. `bugsplat symbols upload` keeps the short flags of the `symbol-upload` tool for selecting and uploading files.
-- `bugsplat tool` lists and calls the tools of BugSplat's MCP server.
-- `--json` prints JSON for scripts and coding agents.
+- **Sign in.** Use your browser, or an OAuth Client ID and Client Secret in CI.
+- **Read crash data.** List and show reports and crash groups, and list versions and databases.
+- **Triage.** Change a crash group's status, or file it as a defect in your issue tracker.
+- **Manage symbols.** Find the symbol files a crash needs on your disk, upload or delete them, and generate Breakpad `.sym` files.
+- **Script it.** `--json` prints JSON for scripts and coding agents, and `bugsplat tool` calls BugSplat's MCP tools.

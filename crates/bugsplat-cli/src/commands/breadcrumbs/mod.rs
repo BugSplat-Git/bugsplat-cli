@@ -93,7 +93,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
     let end_ms = breadcrumbs
         .entries
         .iter()
-        .map(|entry| entry.last_time_ms)
+        .map(|entry| entry.time_ms.max(entry.last_time_ms))
         .chain(found.replay_end_ms)
         .reduce(f64::max);
 

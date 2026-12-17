@@ -47,7 +47,8 @@ pub struct Breadcrumbs {
     /// Slots, or ndjson lines, that fail the reader rule: torn, corrupt or cut off.
     pub invalid_entries: usize,
     pub skipped_lanes: usize,
-    /// In the combined order: by time, then breadcrumbs before log lines, then entry number.
+    /// By time. At equal times a BSB1 file puts breadcrumbs before log lines, then entry number;
+    /// an ndjson file keeps its own line order, as the web app's reader does.
     pub entries: Vec<Entry>,
 }
 

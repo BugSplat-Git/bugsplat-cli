@@ -25,11 +25,11 @@ tokio.workspace = true
 indicatif = "0.18"
 bugsplat-dumpsyms = { path = "../bugsplat-dumpsyms", optional = true }
 tempfile.workspace = true
-base64 = "0.22"
+base64.workspace = true
 crc32fast = "1.5"
 reqwest.workspace = true
 url.workspace = true
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip.workspace = true
 
 [features]
 default = ["dump-syms"]

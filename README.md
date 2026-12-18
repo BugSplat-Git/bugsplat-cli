@@ -94,7 +94,7 @@ The frames and the player are the same ones the crash's page in BugSplat saves w
 
 ## Breadcrumbs
 
-Breadcrumbs are a timeline of the moments before a crash. Each entry is either an event, recorded by the SDK or by the app's code, or a log message copied from the app's log. A crash report carries them as `breadcrumbs.bsb`, and `bugsplat reports breadcrumbs` downloads the report and prints them, oldest first:
+Breadcrumbs are a timeline of the moments before a crash, recorded by the SDK or by the app's code. Messages copied from the app's log are breadcrumbs in category `log`. A crash report carries them as `breadcrumbs.bsb`, and `bugsplat reports breadcrumbs` downloads the report and prints them, oldest first:
 
 ```bash
 bugsplat reports breadcrumbs 42                                # time before the end, level, category, message, repeats, data
@@ -102,7 +102,7 @@ bugsplat reports breadcrumbs 42 --format json                  # the entries as 
 bugsplat reports breadcrumbs --file breadcrumbs.bsb            # a .bsb or a crash report archive on disk
 ```
 
-Times are seconds before the end of the session: the latest entry, or the last frame of the replay when the report has one and it is later. The kind column says `event` or `log`. A summary line goes to stderr, so the entries can be piped on their own.
+Times are seconds before the end of the session: the latest entry, or the last frame of the replay when the report has one and it is later. A summary line goes to stderr, so the entries can be piped on their own.
 
 Breadcrumbs are experimental: the command and the file format may change. They can include your app's log messages and personal data.
 

@@ -17,6 +17,14 @@ pub fn has_times(replay: &Replay) -> bool {
     replay.frames.iter().all(|f| f.capture_time_micros > 0)
 }
 
+/// Seconds from the first frame to the last. `None` when the frames have no times, or when the
+/// clock moved back in between: frames are in sequence order, so the last can be the earlier one.
+pub fn duration_seconds(replay: &Replay) -> Option<f64> {
+    let (first, last) = (replay.frames.first()?, replay.frames.last()?);
+    (has_times(replay) && last.capture_time_micros >= first.capture_time_micros)
+        .then(|| (last.capture_time_micros - first.capture_time_micros) as f64 / 1_000_000.0)
+}
+
 /// The viewer's data: `version`, `kind`, `title`, `sdk`, `intervalMs`, `width`, `height`,
 /// `generatedAt`, and `frames` of `{mime, data, offsetMs, capturedAt}`, oldest first. Without
 /// `embed_frames` the frames have no `mime` or `data`, for `frames_json`.
@@ -207,5 +215,19 @@ mod tests {
         assert_eq!(data["frames"][1]["offsetMs"], Value::Null);
         assert_eq!(data["frames"][1]["capturedAt"], Value::Null);
         assert_eq!(frame_file_name(1, &data["frames"][1]), "frame-002.jpg");
+    }
+
+    #[test]
+    fn a_clock_that_moved_back_leaves_the_duration_unknown() {
+        let blob = fixture("partial-ring.bsr");
+        let mut replay = super::super::bsr::read(&blob).unwrap();
+        assert_eq!(duration_seconds(&replay), Some(6.0));
+
+        let first = replay.frames[0].capture_time_micros;
+        replay.frames.last_mut().unwrap().capture_time_micros = first - 1_000_000;
+        assert_eq!(duration_seconds(&replay), None);
+
+        replay.frames[0].capture_time_micros = 0;
+        assert_eq!(duration_seconds(&replay), None);
     }
 }

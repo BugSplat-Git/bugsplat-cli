@@ -296,11 +296,7 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
         frames: replay.frames.len(),
         start: has_times.then(|| time::iso(first.capture_time_micros)),
         end: has_times.then(|| time::iso(last.capture_time_micros)),
-        duration_seconds: has_times.then(|| {
-            last.capture_time_micros
-                .saturating_sub(first.capture_time_micros) as f64
-                / 1_000_000.0
-        }),
+        duration_seconds: html::duration_seconds(&replay),
         invalid_slots: replay.invalid_slots,
     };
 

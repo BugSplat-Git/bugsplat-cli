@@ -23,7 +23,7 @@ tempfile.workspace = true
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["io"] }
 walkdir = "3"
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip.workspace = true
 
 [dev-dependencies]
 flate2 = "1.1"

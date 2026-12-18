@@ -11,7 +11,7 @@ publish.workspace = true
 
 [dependencies]
 bugsplat-core.workspace = true
-base64 = "0.23"
+base64.workspace = true
 fs4 = "1"
 getrandom = "0.4"
 keyring = "4"

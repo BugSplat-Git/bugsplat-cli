@@ -1,4 +1,4 @@
-//! `reports`: `list-reports`, `get-report` and `reprocess-report`.
+//! `reports`: `list-reports`, `get-report` and `reprocess-report`, `replay` and `breadcrumbs`.
 //! https://github.com/BugSplat-Git/bugsplat-cli/issues/4
 
 use bugsplat_core::Error;
@@ -6,6 +6,7 @@ use clap::{Args, Subcommand};
 
 use super::report_upload;
 use super::tool::{self, FILTER_HELP, ToolArguments};
+use super::{breadcrumbs, replay};
 use crate::context::Context;
 use crate::output::confirm;
 
@@ -18,6 +19,11 @@ pub enum ReportsCommand {
     Get(GetArgs),
     /// Ask BugSplat to process a crash report again, for example after uploading its symbols
     Reprocess(ReprocessArgs),
+    /// Experimental: save a crash's replay, the last seconds on screen before the crash, as a
+    /// page that plays offline or as its JPEG frames
+    Replay(replay::Args),
+    /// Experimental: print the breadcrumbs the app recorded before a crash
+    Breadcrumbs(breadcrumbs::Args),
     /// Post a crash file, or an error from a stack trace in text
     #[command(
         long_about = report_upload::ABOUT,
@@ -143,6 +149,8 @@ pub async fn run(command: ReportsCommand, ctx: &Context) -> anyhow::Result<()> {
                 .flag("force", args.force);
             tool::call(ctx, "reprocess-report", arguments).await
         }
+        ReportsCommand::Replay(args) => replay::run(args, ctx).await,
+        ReportsCommand::Breadcrumbs(args) => breadcrumbs::run(args, ctx).await,
         ReportsCommand::Upload(args) => report_upload::run(*args, ctx).await,
     }
 }

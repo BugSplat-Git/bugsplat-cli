@@ -2,15 +2,13 @@
 //! tool's arguments from flags, and printing its result.
 //! https://github.com/BugSplat-Git/bugsplat-cli/issues/4
 
-use std::io::{ErrorKind, Write};
-
 use bugsplat_core::Error;
 use bugsplat_mcp_client::{McpClient, Tool, ToolResult};
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value, json};
 
 use crate::context::Context;
-use crate::output::print_json;
+use crate::output::{print_json, print_text};
 
 pub(crate) const FILTER_HELP: &str = "\
 Filters:
@@ -363,6 +361,30 @@ pub(crate) async fn call(
     call_with(ctx, client, tool, arguments).await
 }
 
+/// Calls `tool` with `format: "json"` and returns the document, for commands that use a
+/// tool's result rather than print it.
+pub(crate) async fn call_for_json(
+    ctx: &Context,
+    tool: &str,
+    arguments: ToolArguments,
+) -> anyhow::Result<Value> {
+    let mut client = connect(ctx).await?;
+    let arguments = Value::Object(arguments.set("format", "json").into_map());
+    if ctx.config.verbose {
+        eprintln!(
+            "Calling {tool} at {} with {arguments}",
+            ctx.config.mcp_url()
+        );
+    }
+    let result = client.call_tool(tool, arguments).await;
+    client.close().await;
+    let result = result?;
+    if result.is_error {
+        return Err(tool_error(result).into());
+    }
+    Ok(json_output(result, true))
+}
+
 /// BugSplat's tools describe `format` without an enum, so a bad value is the tool's own
 /// error; an enum that leaves out `json` still rules it out.
 fn takes_json_format(schema: &Value) -> bool {
@@ -398,17 +420,21 @@ async fn call_with(
 
 fn print_result(ctx: &Context, result: ToolResult, asked_for_json: bool) -> anyhow::Result<()> {
     if result.is_error {
-        let message = if result.text.is_empty() {
-            "The tool failed without a message.".to_string()
-        } else {
-            result.text
-        };
-        return Err(Error::api(None, message).into());
+        return Err(tool_error(result).into());
     }
     if ctx.config.is_json() {
         return print_json(&json_output(result, asked_for_json));
     }
     print_text(&result.text)
+}
+
+fn tool_error(result: ToolResult) -> Error {
+    let message = if result.text.is_empty() {
+        "The tool failed without a message.".to_string()
+    } else {
+        result.text
+    };
+    Error::api(None, message)
 }
 
 fn json_output(result: ToolResult, asked_for_json: bool) -> Value {
@@ -419,16 +445,6 @@ fn json_output(result: ToolResult, asked_for_json: bool) -> Value {
         return document;
     }
     json!({"text": result.text})
-}
-
-fn print_text(text: &str) -> anyhow::Result<()> {
-    let mut stdout = std::io::stdout().lock();
-    let newline = if text.ends_with('\n') { "" } else { "\n" };
-    match write!(stdout, "{text}{newline}").and_then(|()| stdout.flush()) {
-        // `bugsplat reports list | head` closes the pipe early; that is not a failure.
-        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
-        other => Ok(other?),
-    }
 }
 
 #[cfg(test)]
@@ -585,6 +601,23 @@ mod tests {
             ["integer", "object"]
         );
         assert!(schema_types(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_tool_error_is_never_blank() {
+        let failed = |text: &str| ToolResult {
+            text: text.into(),
+            structured: None,
+            is_error: true,
+            raw: Value::Null,
+        };
+        let blank = tool_error(failed("")).to_string();
+        assert!(
+            blank.contains("The tool failed without a message."),
+            "{blank}"
+        );
+        let named = tool_error(failed("No such report")).to_string();
+        assert!(named.contains("No such report"), "{named}");
     }
 
     #[test]

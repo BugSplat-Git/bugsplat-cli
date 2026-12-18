@@ -46,6 +46,8 @@ The table lists the commands in the first release.
 | `bugsplat login`, `logout`, `whoami` | Sign in through your browser, sign out, and show who is signed in |
 | `bugsplat databases list`, `databases create <name>` | List the databases you can open, or create one. `--from <database>` copies settings from an existing database, and the new one joins its company. BugSplat may adjust the name, and the CLI prints the name it used |
 | `bugsplat reports list`, `reports get <id>`, `reports reprocess <id>` | List crash reports, show one, or ask BugSplat to process one again |
+| `bugsplat reports replay <id>` | Experimental. Save a crash's replay as a page that plays offline, or with `--format frames` as its JPEG frames. `--file` reads a crash report archive on disk instead |
+| `bugsplat reports breadcrumbs <id>` | Experimental. Print the breadcrumbs the app recorded before a crash, one line per breadcrumb, or with `--format json` as JSON. `--file` reads a breadcrumb file or a crash report archive on disk instead |
 | `bugsplat groups list`, `groups get <id>`, `groups set-status <id> <status>` | List crash groups, show one, or change its status |
 | `bugsplat versions list` | List application versions |
 | `bugsplat defects create`, `link`, `unlink` | File a crash group as a defect in your issue tracker, link it to a defect that already exists, or remove the link |
@@ -74,6 +76,35 @@ These options work with every command:
 | `--verbose` | | Print more detail about what the command is doing |
 
 Results go to stdout and errors go to stderr. The exit code is 0 for success, 1 for a failure, 2 for a usage error, and 3 when you are not signed in.
+
+## Replays
+
+Replay is experimental: the command and the file format may change. A replay is a series of screenshots, so it can contain personal data.
+
+A crash report from a Unity, Unreal Engine or Electron app can carry a replay, the last seconds on screen before the crash, as `replay.bsr`. `bugsplat reports replay` downloads the report and saves it:
+
+```bash
+bugsplat reports replay 42                          # crash-42-replay.html, plays offline in any browser
+bugsplat reports replay 42 --format frames          # crash-42-replay/: frame-001-<time>.jpg ... and frames.json
+bugsplat reports replay --file report.zip -o r.html # a crash report archive (.zip) or a .bsr on disk
+bugsplat --json reports replay 42                   # also print frames, start, end, durationSeconds, invalidSlots
+```
+
+The frames and the player are the same ones the crash's page in BugSplat saves with Download recording. That page also lists the breadcrumbs, which this one leaves out; `bugsplat reports breadcrumbs` prints them. The page makes no network requests. An existing page or folder of frames is only replaced with `--force`.
+
+## Breadcrumbs
+
+Breadcrumbs are a timeline of the moments before a crash, recorded by the SDK or by the app's code. Messages copied from the app's log are breadcrumbs in category `log`. A crash report carries them as `breadcrumbs.bsb`, and `bugsplat reports breadcrumbs` downloads the report and prints them, oldest first:
+
+```bash
+bugsplat reports breadcrumbs 42                                # time before the end, level, category, message, repeats, data
+bugsplat reports breadcrumbs 42 --format json                  # the entries as JSON
+bugsplat reports breadcrumbs --file breadcrumbs.bsb            # a .bsb or a crash report archive on disk
+```
+
+Times are seconds before the end of the session: the latest entry, or the last frame of the replay when the report has one and it is later. A summary line goes to stderr, so the entries can be piped on their own.
+
+Breadcrumbs are experimental: the command and the file format may change. They can include your app's log messages and personal data.
 
 ## Use in CI
 

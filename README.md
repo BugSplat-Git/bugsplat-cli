@@ -81,7 +81,7 @@ Results go to stdout and errors go to stderr. The exit code is 0 for success, 1 
 
 Replay is experimental: the command and the file format may change. A replay is a series of screenshots, so it can contain personal data.
 
-A crash report from a Unity or Unreal Engine app can carry a replay, the last seconds on screen before the crash, as `replay.bsr`. `bugsplat reports replay` downloads the report and saves it:
+A crash report from a Unity, Unreal Engine or Electron app can carry a replay, the last seconds on screen before the crash, as `replay.bsr`. `bugsplat reports replay` downloads the report and saves it:
 
 ```bash
 bugsplat reports replay 42                          # crash-42-replay.html, plays offline in any browser

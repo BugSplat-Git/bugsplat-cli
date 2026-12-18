@@ -1,5 +1,5 @@
 //! Reader for the breadcrumb file SDKs attach to a crash report: `breadcrumbs.bsb`, the BSB1 ring
-//! of breadcrumbs and log lines. It implements the format's reader rule and nothing more: a
+//! of events and log messages. It implements the format's reader rule and nothing more: a
 //! `.bsb` comes from a crashed process, so every field is checked before it is used.
 
 use serde::{Serialize, Serializer};
@@ -14,7 +14,7 @@ const LEVELS: [&str; 5] = ["debug", "info", "warning", "error", "fatal"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    Breadcrumb,
+    Event,
     Log,
 }
 
@@ -46,7 +46,7 @@ pub struct Breadcrumbs {
     /// Slots that fail the reader rule: torn, corrupt or cut off.
     pub invalid_entries: usize,
     pub skipped_lanes: usize,
-    /// By time; at equal times breadcrumbs come before log lines, then by entry number.
+    /// By time; at equal times events come before logs, then by entry number.
     pub entries: Vec<Entry>,
 }
 
@@ -82,7 +82,7 @@ pub fn read_bsb(blob: &[u8]) -> Option<Breadcrumbs> {
         let at = table_offset + lane * entry_size;
         let lane_entry = range(blob, at, 32)?;
         let kind = match u32_at(lane_entry, 0) {
-            1 => Some(Kind::Breadcrumb),
+            1 => Some(Kind::Event),
             2 => Some(Kind::Log),
             _ => None,
         };
@@ -347,7 +347,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&basic.entries[3]).unwrap(),
             json!({
-                "kind": "breadcrumb",
+                "kind": "event",
                 "timeMs": 1_796_650_006_300_i64,
                 "lastTimeMs": 1_796_650_006_300_i64,
                 "repeat": 1,
@@ -402,7 +402,7 @@ mod tests {
     }
 
     /// The golden `stale-seq` file holds one such copy; this builds another from a writer's output:
-    /// slot 0 of the breadcrumb lane, where entry 9 replaced entry 5, with entry 5's seq.
+    /// slot 0 of the event lane, where entry 9 replaced entry 5, with entry 5's seq.
     #[test]
     fn a_copy_with_an_old_seq_and_new_contents_is_dropped() {
         let blob = std::fs::read(fixtures().join("wrapped.bsb")).unwrap();

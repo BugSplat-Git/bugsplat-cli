@@ -47,7 +47,7 @@ The table lists the commands in the first release.
 | `bugsplat databases list`, `databases create <name>` | List the databases you can open, or create one. `--from <database>` copies settings from an existing database, and the new one joins its company. BugSplat may adjust the name, and the CLI prints the name it used |
 | `bugsplat reports list`, `reports get <id>`, `reports reprocess <id>` | List crash reports, show one, or ask BugSplat to process one again |
 | `bugsplat reports replay <id>` | Experimental. Save a crash's replay as a page that plays offline, or with `--format frames` as its JPEG frames. `--file` reads a crash report archive on disk instead |
-| `bugsplat reports breadcrumbs <id>` | Experimental. Print the breadcrumbs and log lines the app recorded before a crash, one line per entry, or with `--format json` as JSON. `--file` reads a breadcrumb file or a crash report archive on disk instead |
+| `bugsplat reports breadcrumbs <id>` | Experimental. Print the breadcrumbs the app recorded before a crash, one line per event or log message, or with `--format json` as JSON. `--file` reads a breadcrumb file or a crash report archive on disk instead |
 | `bugsplat groups list`, `groups get <id>`, `groups set-status <id> <status>` | List crash groups, show one, or change its status |
 | `bugsplat versions list` | List application versions |
 | `bugsplat defects create`, `link`, `unlink` | File a crash group as a defect in your issue tracker, link it to a defect that already exists, or remove the link |
@@ -94,9 +94,7 @@ The frames and the player are the same ones the crash's page in BugSplat saves w
 
 ## Breadcrumbs
 
-Breadcrumbs are experimental: the command and the file format may change. They include log lines, so they can contain personal data.
-
-A crash report can also carry breadcrumbs, the markers and log lines the app recorded before the crash, as `breadcrumbs.bsb`. `bugsplat reports breadcrumbs` downloads the report and prints them, oldest first:
+Breadcrumbs are a timeline of the moments before a crash. Each entry is either an event, recorded by the SDK or by the app's code, or a log message copied from the app's log. A crash report carries them as `breadcrumbs.bsb`, and `bugsplat reports breadcrumbs` downloads the report and prints them, oldest first:
 
 ```bash
 bugsplat reports breadcrumbs 42                                # time before the end, level, kind, category, message, repeats, data
@@ -104,7 +102,9 @@ bugsplat reports breadcrumbs 42 --format json                  # the entries as 
 bugsplat reports breadcrumbs --file breadcrumbs.bsb            # a .bsb or a crash report archive on disk
 ```
 
-Times are seconds before the end of the session: the latest entry, or the last frame of the replay when the report has one and it is later. A summary line goes to stderr, so the entries can be piped on their own.
+Times are seconds before the end of the session: the latest entry, or the last frame of the replay when the report has one and it is later. The kind column says `event` or `log`. A summary line goes to stderr, so the entries can be piped on their own.
+
+Breadcrumbs are experimental: the command and the file format may change. Log messages can contain personal data.
 
 ## Use in CI
 

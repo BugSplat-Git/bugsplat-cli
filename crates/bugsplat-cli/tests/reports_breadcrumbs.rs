@@ -145,11 +145,11 @@ fn bsb(crumbs: &[Crumb]) -> Vec<u8> {
 }
 
 const BASIC: &str = "\
--6.400s  info     breadcrumb  navigation  Scene loaded  {\"scene\":\"MainMenu\"}
--3.200s  info     breadcrumb  default     Opened inventory
--2.300s  warning  log         unity       Texture \"sword_d\" has no mipmaps
--1.100s  warning  breadcrumb  store       Purchase failed ⚠ réseau  {\"sku\":\"gems_100\",\"price\":4.99,\"retry\":true}
--0.000s  error    log         unity       NullReferenceException: Object reference not set
+-6.400s  info     event  navigation  Scene loaded  {\"scene\":\"MainMenu\"}
+-3.200s  info     event  default     Opened inventory
+-2.300s  warning  log    unity       Texture \"sword_d\" has no mipmaps
+-1.100s  warning  event  store       Purchase failed ⚠ réseau  {\"sku\":\"gems_100\",\"price\":4.99,\"retry\":true}
+-0.000s  error    log    unity       NullReferenceException: Object reference not set
 ";
 
 #[test]
@@ -164,7 +164,7 @@ fn a_bsb_file_prints_one_aligned_line_per_entry() {
     assert_eq!(run.stdout, BASIC);
     assert_eq!(
         run.stderr,
-        "basic.bsb: 3 breadcrumbs, 2 log lines from unity 5.2.0; times are before the end, 2026-12-07T13:26:47.400Z\n"
+        "basic.bsb: 3 events, 2 logs from unity 5.2.0; times are before the end, 2026-12-07T13:26:47.400Z\n"
     );
 }
 
@@ -256,7 +256,7 @@ fn repeats_truncation_and_skipped_entries_and_lanes_are_shown() {
     );
     assert!(
         both.stderr.contains(&format!(
-            "2 breadcrumbs, 0 log lines from unity 5.2.0 (1 damaged or cut off, skipped; {SKIPPED_LANE}"
+            "2 events, 0 logs from unity 5.2.0 (1 damaged or cut off, skipped; {SKIPPED_LANE}"
         )),
         "{}",
         both.stderr
@@ -273,10 +273,7 @@ fn an_empty_file_on_disk_prints_a_zero_entry_summary() {
     );
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(run.stdout, "");
-    assert_eq!(
-        run.stderr,
-        "empty.bsb: 0 breadcrumbs, 0 log lines from unity 5.2.0\n"
-    );
+    assert_eq!(run.stderr, "empty.bsb: 0 events, 0 logs from unity 5.2.0\n");
 }
 
 #[test]
@@ -388,7 +385,7 @@ fn control_characters_from_the_app_are_escaped() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        "-0.000s  info     log         \\u{1b}[2J  a\\nb\\u{1b}]0;title\\u{7}\n"
+        "-0.000s  info     log    \\u{1b}[2J  a\\nb\\u{1b}]0;title\\u{7}\n"
     );
 }
 

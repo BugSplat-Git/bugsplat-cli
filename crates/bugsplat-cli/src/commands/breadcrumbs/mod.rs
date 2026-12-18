@@ -1,4 +1,4 @@
-//! `reports breadcrumbs`: print the breadcrumbs and log lines an app recorded before a crash.
+//! `reports breadcrumbs`: print the events and log messages an app recorded before a crash.
 
 mod reader;
 
@@ -176,12 +176,12 @@ fn summary(file: &str, breadcrumbs: &Breadcrumbs, end_ms: Option<f64>) -> String
             .count()
     };
     let mut text = format!(
-        "{}: {} {}, {} log {}",
+        "{}: {} {}, {} {}",
         clean(file),
-        count(Kind::Breadcrumb),
-        plural(count(Kind::Breadcrumb), "breadcrumb"),
+        count(Kind::Event),
+        plural(count(Kind::Event), "event"),
         count(Kind::Log),
-        plural(count(Kind::Log), "line"),
+        plural(count(Kind::Log), "log"),
     );
     let sdk = format!("{} {}", breadcrumbs.sdk, breadcrumbs.sdk_version);
     if !sdk.trim().is_empty() {
@@ -239,11 +239,11 @@ fn lines(entries: &[Entry], end_ms: f64) -> Vec<String> {
         .zip(times.iter().zip(&categories))
         .map(|(entry, (time, category))| {
             let kind = match entry.kind {
-                Kind::Breadcrumb => "breadcrumb",
+                Kind::Event => "event",
                 Kind::Log => "log",
             };
             let mut line = format!(
-                "{time:>time_width$}  {:<7}  {kind:<10}  {category:<category_width$}  {}",
+                "{time:>time_width$}  {:<7}  {kind:<5}  {category:<category_width$}  {}",
                 entry.level,
                 clean(&entry.message)
             );

@@ -22,7 +22,7 @@ pub enum ReportsCommand {
     /// Experimental: save a crash's replay, the last seconds on screen before the crash, as a
     /// page that plays offline or as its JPEG frames
     Replay(replay::Args),
-    /// Experimental: print the breadcrumbs and log lines the app recorded before a crash
+    /// Experimental: print the breadcrumbs (events and log messages) the app recorded before a crash
     Breadcrumbs(breadcrumbs::Args),
     /// Post a crash file, or an error from a stack trace in text
     #[command(

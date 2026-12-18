@@ -1,4 +1,4 @@
-//! `reports breadcrumbs`: print the events and log messages an app recorded before a crash.
+//! `reports breadcrumbs`: print the breadcrumbs an app recorded before a crash.
 
 mod reader;
 
@@ -10,7 +10,7 @@ use bugsplat_core::Error;
 use clap::{Args as ClapArgs, ValueEnum};
 use serde::Serialize;
 
-use self::reader::{Breadcrumbs, Entry, Kind};
+use self::reader::{Breadcrumbs, Entry};
 use super::replay::{self, archive, bsr, time};
 use crate::context::Context;
 use crate::output::{self, clean};
@@ -22,8 +22,8 @@ Examples:
   bugsplat reports breadcrumbs 42 --format json                the entries in the normalized model
   bugsplat reports breadcrumbs --file breadcrumbs.bsb          a file on disk, with no network
 
-Breadcrumbs are experimental: this command and the file format may change. They include log
-lines and can contain personal data.")]
+Breadcrumbs are experimental: this command and the file format may change. They can include
+your app's log messages and personal data.")]
 pub struct Args {
     /// Crash id, from `reports list` or `groups get`
     #[arg(required_unless_present = "file", conflicts_with = "file")]
@@ -32,7 +32,7 @@ pub struct Args {
     #[arg(long, value_name = "FILE")]
     pub file: Option<PathBuf>,
     /// text: one aligned line per entry with its time before the end of the session, level,
-    /// kind, category, message, repeat count and data; json: the entries in the normalized model
+    /// category, message, repeat count and data; json: the entries in the normalized model
     #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
 }
@@ -168,21 +168,8 @@ fn found_in(files: archive::ReplayFiles) -> Option<Found> {
 }
 
 fn summary(file: &str, breadcrumbs: &Breadcrumbs, end_ms: Option<f64>) -> String {
-    let count = |kind: Kind| {
-        breadcrumbs
-            .entries
-            .iter()
-            .filter(|entry| entry.kind == kind)
-            .count()
-    };
-    let mut text = format!(
-        "{}: {} {}, {} {}",
-        clean(file),
-        count(Kind::Event),
-        plural(count(Kind::Event), "event"),
-        count(Kind::Log),
-        plural(count(Kind::Log), "log"),
-    );
+    let count = breadcrumbs.entries.len();
+    let mut text = format!("{}: {} {}", clean(file), count, plural(count, "breadcrumb"),);
     let sdk = format!("{} {}", breadcrumbs.sdk, breadcrumbs.sdk_version);
     if !sdk.trim().is_empty() {
         text += &format!(" from {}", clean(sdk.trim()));
@@ -238,12 +225,8 @@ fn lines(entries: &[Entry], end_ms: f64) -> Vec<String> {
         .iter()
         .zip(times.iter().zip(&categories))
         .map(|(entry, (time, category))| {
-            let kind = match entry.kind {
-                Kind::Event => "event",
-                Kind::Log => "log",
-            };
             let mut line = format!(
-                "{time:>time_width$}  {:<7}  {kind:<5}  {category:<category_width$}  {}",
+                "{time:>time_width$}  {:<7}  {category:<category_width$}  {}",
                 entry.level,
                 clean(&entry.message)
             );

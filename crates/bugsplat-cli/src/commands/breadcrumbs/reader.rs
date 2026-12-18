@@ -1,5 +1,5 @@
 //! Reader for the breadcrumb file SDKs attach to a crash report: `breadcrumbs.bsb`, the BSB1 ring
-//! of events and log messages. It implements the format's reader rule and nothing more: a
+//! of breadcrumbs. It implements the format's reader rule and nothing more: a
 //! `.bsb` comes from a crashed process, so every field is checked before it is used.
 
 use serde::{Serialize, Serializer};
@@ -11,18 +11,10 @@ const SLOT_HEADER: usize = 40;
 const MAX_CATEGORY: usize = 64;
 const LEVELS: [&str; 5] = ["debug", "info", "warning", "error", "fatal"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    Event,
-    Log,
-}
-
 /// One entry in the normalized model every viewer and API returns.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
-    pub kind: Kind,
     #[serde(serialize_with = "milliseconds")]
     pub time_ms: f64,
     #[serde(serialize_with = "milliseconds")]
@@ -46,7 +38,7 @@ pub struct Breadcrumbs {
     /// Slots that fail the reader rule: torn, corrupt or cut off.
     pub invalid_entries: usize,
     pub skipped_lanes: usize,
-    /// By time; at equal times events come before logs, then by entry number.
+    /// Every lane's entries in one list: by time, then lane, then entry number.
     pub entries: Vec<Entry>,
 }
 
@@ -81,16 +73,11 @@ pub fn read_bsb(blob: &[u8]) -> Option<Breadcrumbs> {
     for lane in 0..u64::from(lane_count) {
         let at = table_offset + lane * entry_size;
         let lane_entry = range(blob, at, 32)?;
-        let kind = match u32_at(lane_entry, 0) {
-            1 => Some(Kind::Event),
-            2 => Some(Kind::Log),
-            _ => None,
-        };
         let slots = u32_at(lane_entry, 4);
         let slot_size = u32_at(lane_entry, 8);
         let slots_offset = u64::from(u32_at(lane_entry, 12));
-        let (Some(kind), true, true, true) = (
-            kind,
+        let (true, true, true, true) = (
+            matches!(u32_at(lane_entry, 0), 1 | 2),
             crc32(&lane_entry[..16]) == u32_at(lane_entry, 16),
             (1..=4096).contains(&slots),
             (128..=4096).contains(&slot_size),
@@ -110,16 +97,16 @@ pub fn read_bsb(blob: &[u8]) -> Option<Breadcrumbs> {
             if seq == 0 {
                 continue;
             }
-            match read_slot(slot, seq, kind) {
-                Some(entry) => entries.push(entry),
+            match read_slot(slot, seq) {
+                Some((entry, seq)) => entries.push((entry, lane, seq)),
                 None => invalid_entries += 1,
             }
         }
     }
-    entries.sort_by(|(a, a_seq), (b, b_seq)| {
+    entries.sort_by(|(a, a_lane, a_seq), (b, b_lane, b_seq)| {
         a.time_ms
             .total_cmp(&b.time_ms)
-            .then(a.kind.cmp(&b.kind))
+            .then(a_lane.cmp(b_lane))
             .then(a_seq.cmp(b_seq))
     });
 
@@ -130,11 +117,11 @@ pub fn read_bsb(blob: &[u8]) -> Option<Breadcrumbs> {
         session_id: header[72..88].iter().map(|b| format!("{b:02x}")).collect(),
         invalid_entries,
         skipped_lanes,
-        entries: entries.into_iter().map(|(entry, _)| entry).collect(),
+        entries: entries.into_iter().map(|(entry, _, _)| entry).collect(),
     })
 }
 
-fn read_slot(slot: &[u8], seq: u32, kind: Kind) -> Option<(Entry, u32)> {
+fn read_slot(slot: &[u8], seq: u32) -> Option<(Entry, u32)> {
     let level = usize::from(slot[28]);
     let repeat = u32_at(slot, 24);
     let category_len = usize::from(u16_at(slot, 30));
@@ -157,7 +144,6 @@ fn read_slot(slot: &[u8], seq: u32, kind: Kind) -> Option<(Entry, u32)> {
         .then(|| serde_json::from_str::<Value>(&String::from_utf8_lossy(data)).ok())
         .flatten();
     let entry = Entry {
-        kind,
         time_ms: i64_at(slot, 8) as f64 / 1000.0,
         last_time_ms: i64_at(slot, 16) as f64 / 1000.0,
         repeat,
@@ -271,7 +257,6 @@ mod tests {
             .iter()
             .map(|entry| {
                 json!({
-                    "kind": entry["kind"],
                     "timeUs": entry["timeUs"],
                     "lastTimeUs": entry["lastTimeUs"],
                     "repeat": entry["repeat"],
@@ -304,7 +289,6 @@ mod tests {
             .iter()
             .map(|e| {
                 json!({
-                    "kind": e.kind,
                     "timeUs": us(e.time_ms),
                     "lastTimeUs": us(e.last_time_ms),
                     "repeat": e.repeat,
@@ -335,7 +319,7 @@ mod tests {
             .filter(|path| path.extension().is_some_and(|e| e == "bsb"))
             .collect();
         files.sort();
-        assert_eq!(files.len(), 12);
+        assert_eq!(files.len(), 14);
         for path in files {
             assert_eq!(actual(read(&path)), expected(&path), "{}", path.display());
         }
@@ -347,7 +331,6 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&basic.entries[3]).unwrap(),
             json!({
-                "kind": "event",
                 "timeMs": 1_796_650_006_300_i64,
                 "lastTimeMs": 1_796_650_006_300_i64,
                 "repeat": 1,
@@ -402,7 +385,7 @@ mod tests {
     }
 
     /// The golden `stale-seq` file holds one such copy; this builds another from a writer's output:
-    /// slot 0 of the event lane, where entry 9 replaced entry 5, with entry 5's seq.
+    /// slot 0 of the lane, where entry 9 replaced entry 5, with entry 5's seq.
     #[test]
     fn a_copy_with_an_old_seq_and_new_contents_is_dropped() {
         let blob = std::fs::read(fixtures().join("wrapped.bsb")).unwrap();
@@ -418,7 +401,7 @@ mod tests {
 
     #[test]
     fn hostile_lengths_never_read_past_the_blob() {
-        let blob = std::fs::read(fixtures().join("basic.bsb")).unwrap();
+        let blob = std::fs::read(fixtures().join("two-lanes.bsb")).unwrap();
         for at in [12, 20, 24] {
             read_bsb(&with(&blob, at, &u32::MAX.to_le_bytes()));
         }

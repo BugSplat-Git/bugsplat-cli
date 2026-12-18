@@ -65,7 +65,7 @@ fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 struct Crumb<'a> {
-    log: bool,
+    lane: usize,
     time_us: i64,
     last_us: i64,
     repeat: u32,
@@ -76,7 +76,7 @@ struct Crumb<'a> {
 
 fn crumb(time_us: i64, message: &str) -> Crumb<'_> {
     Crumb {
-        log: true,
+        lane: 1,
         time_us,
         last_us: time_us,
         repeat: 1,
@@ -94,12 +94,12 @@ fn crc(parts: &[&[u8]]) -> u32 {
     hasher.finalize()
 }
 
-/// A BSB1 file with one lane per kind, in the layout of the format spec.
+/// A BSB1 file with two lanes, of kinds 1 and 2, as the first SDK builds wrote them.
 fn bsb(crumbs: &[Crumb]) -> Vec<u8> {
     const SLOT: usize = 2048;
-    let lanes: Vec<Vec<&Crumb>> = [false, true]
+    let lanes: Vec<Vec<&Crumb>> = [0, 1]
         .iter()
-        .map(|&log| crumbs.iter().filter(|c| c.log == log).collect())
+        .map(|&lane| crumbs.iter().filter(|c| c.lane == lane).collect())
         .collect();
     let mut out = vec![0u8; 128 + 64];
     out[..8].copy_from_slice(b"BSCRUMBS");
@@ -145,11 +145,11 @@ fn bsb(crumbs: &[Crumb]) -> Vec<u8> {
 }
 
 const BASIC: &str = "\
--6.400s  info     event  navigation  Scene loaded  {\"scene\":\"MainMenu\"}
--3.200s  info     event  default     Opened inventory
--2.300s  warning  log    unity       Texture \"sword_d\" has no mipmaps
--1.100s  warning  event  store       Purchase failed ⚠ réseau  {\"sku\":\"gems_100\",\"price\":4.99,\"retry\":true}
--0.000s  error    log    unity       NullReferenceException: Object reference not set
+-6.400s  info     navigation  Scene loaded  {\"scene\":\"MainMenu\"}
+-3.200s  info     default     Opened inventory
+-2.300s  warning  log         Texture \"sword_d\" has no mipmaps
+-1.100s  warning  store       Purchase failed ⚠ réseau  {\"sku\":\"gems_100\",\"price\":4.99,\"retry\":true}
+-0.000s  error    log         NullReferenceException: Object reference not set
 ";
 
 #[test]
@@ -164,7 +164,25 @@ fn a_bsb_file_prints_one_aligned_line_per_entry() {
     assert_eq!(run.stdout, BASIC);
     assert_eq!(
         run.stderr,
-        "basic.bsb: 3 events, 2 logs from unity 5.2.0; times are before the end, 2026-12-07T13:26:47.400Z\n"
+        "basic.bsb: 5 breadcrumbs from unity 5.2.0; times are before the end, 2026-12-07T13:26:47.400Z\n"
+    );
+}
+
+#[test]
+fn a_two_lane_file_prints_its_lanes_as_one_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = fixture("two-lanes.bsb");
+    let run = run(
+        dir.path(),
+        &["reports", "breadcrumbs", "--file", file.to_str().unwrap()],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, BASIC.replace("log  ", "unity"));
+    assert!(
+        run.stderr
+            .starts_with("two-lanes.bsb: 5 breadcrumbs from unity 5.2.0;"),
+        "{}",
+        run.stderr
     );
 }
 
@@ -183,7 +201,7 @@ fn repeats_truncation_and_skipped_entries_and_lanes_are_shown() {
     assert!(
         repeat
             .stdout
-            .contains("LogShaders  Shader not found  x120\n"),
+            .contains("log  Shader not found  x120  {\"channel\":\"LogShaders\"}\n"),
         "{}",
         repeat.stdout
     );
@@ -246,9 +264,11 @@ fn repeats_truncation_and_skipped_entries_and_lanes_are_shown() {
         );
     }
 
-    let mut both = std::fs::read(fixture("torn.bsb")).unwrap();
-    let log_lane_crc = 128 + 32 + 16;
-    both[log_lane_crc] ^= 0xff;
+    let mut both = std::fs::read(fixture("two-lanes.bsb")).unwrap();
+    let first_slot = u32::from_le_bytes(both[128 + 12..128 + 16].try_into().unwrap()) as usize;
+    both[first_slot + 40] ^= 0xff;
+    let second_lane_crc = 128 + 32 + 16;
+    both[second_lane_crc] ^= 0xff;
     std::fs::write(dir.path().join("both.bsb"), both).unwrap();
     let both = run(
         dir.path(),
@@ -256,7 +276,7 @@ fn repeats_truncation_and_skipped_entries_and_lanes_are_shown() {
     );
     assert!(
         both.stderr.contains(&format!(
-            "2 events, 0 logs from unity 5.2.0 (1 damaged or cut off, skipped; {SKIPPED_LANE}"
+            "2 breadcrumbs from unity 5.2.0 (1 damaged or cut off, skipped; {SKIPPED_LANE}"
         )),
         "{}",
         both.stderr
@@ -273,7 +293,7 @@ fn an_empty_file_on_disk_prints_a_zero_entry_summary() {
     );
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(run.stdout, "");
-    assert_eq!(run.stderr, "empty.bsb: 0 events, 0 logs from unity 5.2.0\n");
+    assert_eq!(run.stderr, "empty.bsb: 0 breadcrumbs from unity 5.2.0\n");
 }
 
 #[test]
@@ -287,7 +307,7 @@ fn json_prints_the_normalized_model() {
         ..crumb(2_500_000, "Deprecated API")
     };
     let first = Crumb {
-        log: false,
+        lane: 0,
         ..crumb(1_000_000, "Started")
     };
     std::fs::write(
@@ -311,7 +331,6 @@ fn json_prints_the_normalized_model() {
     assert_eq!(
         printed["entries"][1],
         json!({
-            "kind": "log",
             "timeMs": 2_500,
             "lastTimeMs": 4_500,
             "repeat": 3,
@@ -385,7 +404,7 @@ fn control_characters_from_the_app_are_escaped() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        "-0.000s  info     log    \\u{1b}[2J  a\\nb\\u{1b}]0;title\\u{7}\n"
+        "-0.000s  info     \\u{1b}[2J  a\\nb\\u{1b}]0;title\\u{7}\n"
     );
 }
 

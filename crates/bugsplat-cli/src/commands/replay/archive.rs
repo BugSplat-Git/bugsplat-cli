@@ -8,6 +8,7 @@ use std::path::Path;
 use bugsplat_core::Error;
 
 use super::bsr;
+use crate::output;
 
 pub const BSR_NAME: &str = "replay.bsr";
 pub const BSB_NAME: &str = "breadcrumbs.bsb";
@@ -125,7 +126,10 @@ pub fn read(path: &Path, kind: Kind, purpose: Purpose) -> Result<ReplayFiles, Er
 
 fn read_zip(path: &Path, purpose: Purpose) -> Result<ReplayFiles, Error> {
     let not_a_zip = |error: zip::result::ZipError| {
-        Error::Other(format!("{} is not a readable zip: {error}", path.display()))
+        Error::Other(format!(
+            "{} is not a readable zip: {error}",
+            output::clean_path(path)
+        ))
     };
     let mut archive = zip::ZipArchive::new(BufReader::new(File::open(path)?)).map_err(not_a_zip)?;
     let mut wanted: Vec<(usize, usize, String, Wanted)> = Vec::new();

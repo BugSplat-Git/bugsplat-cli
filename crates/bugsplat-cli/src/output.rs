@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 use std::io::{ErrorKind, IsTerminal, Write};
+use std::path::Path;
 
 use bugsplat_core::Error;
 use serde::Serialize;
@@ -54,6 +55,11 @@ pub fn clean(text: &str) -> String {
         }
     }
     cleaned
+}
+
+/// A path as a person sees it, in a message or as the text result. `--json` keeps the path as it is.
+pub fn clean_path(path: &Path) -> String {
+    clean(&path.display().to_string())
 }
 
 #[cfg(test)]

@@ -169,7 +169,7 @@ fn a_bsb_file_prints_one_aligned_line_per_entry() {
 }
 
 #[test]
-fn repeats_truncation_and_skipped_entries_are_shown() {
+fn repeats_truncation_and_skipped_entries_and_lanes_are_shown() {
     let dir = tempfile::tempdir().unwrap();
     let repeat = run(
         dir.path(),
@@ -226,6 +226,40 @@ fn repeats_truncation_and_skipped_entries_are_shown() {
         torn.stderr.contains("(1 damaged or cut off, skipped)"),
         "{}",
         torn.stderr
+    );
+
+    const SKIPPED_LANE: &str = "1 lane of entries damaged or of an unknown kind, skipped)";
+    for name in ["bad-lane-crc.bsb", "unknown-lane.bsb"] {
+        let lane = run(
+            dir.path(),
+            &[
+                "reports",
+                "breadcrumbs",
+                "--file",
+                fixture(name).to_str().unwrap(),
+            ],
+        );
+        assert!(
+            lane.stderr.contains(&format!("({SKIPPED_LANE}")),
+            "{name}: {}",
+            lane.stderr
+        );
+    }
+
+    let mut both = std::fs::read(fixture("torn.bsb")).unwrap();
+    let log_lane_crc = 128 + 32 + 16;
+    both[log_lane_crc] ^= 0xff;
+    std::fs::write(dir.path().join("both.bsb"), both).unwrap();
+    let both = run(
+        dir.path(),
+        &["reports", "breadcrumbs", "--file", "both.bsb"],
+    );
+    assert!(
+        both.stderr.contains(&format!(
+            "2 breadcrumbs, 0 log lines from unity 5.2.0 (1 damaged or cut off, skipped; {SKIPPED_LANE}"
+        )),
+        "{}",
+        both.stderr
     );
 }
 
@@ -371,6 +405,27 @@ fn control_characters_in_the_file_name_are_escaped() {
         let run = run(dir.path(), &["reports", "breadcrumbs", "--file", name]);
         assert!(!run.stderr.contains('\u{1b}'), "{:?}", run.stderr);
         assert!(run.stderr.contains("\\u{1b}[2J.bsb"), "{:?}", run.stderr);
+    }
+
+    let too_large = std::fs::File::create(dir.path().join("d\u{1b}[2J.bsb")).unwrap();
+    (&too_large).write_all(b"BSCRUMBS").unwrap();
+    too_large.set_len(16 * 1024 * 1024 + 1).unwrap();
+    std::fs::write(
+        dir.path().join("e\u{1b}[2J.zip"),
+        zip_of(&[("app.dmp", b"MDMP")]),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("f\u{1b}[2J.zip"), b"PK\x03\x04 and no more").unwrap();
+    for (name, says) in [
+        ("c\u{1b}[2J.bsb", "Could not read c\\u{1b}[2J.bsb:"),
+        ("d\u{1b}[2J.bsb", "d\\u{1b}[2J.bsb is larger than"),
+        ("e\u{1b}[2J.zip", "e\\u{1b}[2J.zip has no breadcrumbs."),
+        ("f\u{1b}[2J.zip", "f\\u{1b}[2J.zip is not a readable zip:"),
+    ] {
+        let run = run(dir.path(), &["reports", "breadcrumbs", "--file", name]);
+        assert_ne!(run.code, 0, "{name:?}");
+        assert!(!run.stderr.contains('\u{1b}'), "{:?}", run.stderr);
+        assert!(run.stderr.contains(says), "{:?}", run.stderr);
     }
 }
 

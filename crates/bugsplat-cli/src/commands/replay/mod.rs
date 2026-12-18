@@ -85,7 +85,7 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
         return write_frames(blob, &output, &args, ctx);
     }
     let from = match &args.file {
-        Some(path) => path.display().to_string(),
+        Some(path) => output::clean_path(path),
         None => format!("Crash {}", args.id.unwrap_or_default()),
     };
     Err(Error::Other(format!("{from} has no replay.")).into())
@@ -115,7 +115,7 @@ fn default_output(args: &Args) -> PathBuf {
 fn already_exists(output: &Path, what: &str) -> Error {
     Error::Usage(format!(
         "{} already {what}. Pass --force to replace it, or --output to write somewhere else.",
-        output.display()
+        output::clean_path(output)
     ))
 }
 
@@ -126,12 +126,12 @@ fn check_output(output: &Path, format: Format, force: bool) -> Result<(), Error>
     match format {
         Format::Html if output.is_dir() => Err(Error::Usage(format!(
             "{} is a folder; --output names the page to write.",
-            output.display()
+            output::clean_path(output)
         ))),
         Format::Html if output.exists() && !force => Err(exists("exists")),
         Format::Frames if output.exists() && !output.is_dir() => Err(Error::Usage(format!(
             "{} is a file; with --format frames, --output names a folder.",
-            output.display()
+            output::clean_path(output)
         ))),
         Format::Frames if !force && fs::read_dir(output).is_ok_and(|mut d| d.next().is_some()) => {
             Err(exists("exists and isn't empty"))
@@ -142,8 +142,12 @@ fn check_output(output: &Path, format: Format, force: bool) -> Result<(), Error>
 
 async fn read_file(path: PathBuf) -> anyhow::Result<ReplayFiles> {
     tokio::task::spawn_blocking(move || {
-        let kind = archive::sniff(&path)
-            .map_err(|error| Error::Usage(format!("Could not read {}: {error}", path.display())))?;
+        let kind = archive::sniff(&path).map_err(|error| {
+            Error::Usage(format!(
+                "Could not read {}: {error}",
+                output::clean_path(&path)
+            ))
+        })?;
         let Some(kind) = kind else {
             return Err(unrecognized(&path.to_string_lossy()));
         };
@@ -316,7 +320,7 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
     if ctx.config.is_json() {
         return output::print_json(&summary);
     }
-    let mut text = output.display().to_string();
+    let mut text = output::clean_path(output);
     if !ctx.config.quiet {
         let skipped = match summary.invalid_slots {
             0 => String::new(),

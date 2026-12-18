@@ -268,6 +268,96 @@ fn force_replaces_links_instead_of_writing_through_them() {
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
 }
 
+/// Windows doesn't allow control characters in file names.
+#[cfg(unix)]
+#[test]
+fn control_characters_in_a_path_are_escaped_except_in_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let escape_free = |run: &Run| {
+        assert!(!run.stdout.contains('\u{1b}'), "{:?}", run.stdout);
+        assert!(!run.stderr.contains('\u{1b}'), "{:?}", run.stderr);
+    };
+    std::fs::copy(
+        fixture("partial-ring.bsr"),
+        dir.path().join("a\u{1b}[2J.bsr"),
+    )
+    .unwrap();
+    let args = ["reports", "replay", "--file", "a\u{1b}[2J.bsr"];
+
+    let written = run(dir.path(), &args);
+    assert_eq!(written.code, 0, "{}", written.stderr);
+    escape_free(&written);
+    assert!(
+        written.stdout.starts_with("a\\u{1b}[2J-replay.html\n"),
+        "{:?}",
+        written.stdout
+    );
+    assert!(dir.path().join("a\u{1b}[2J-replay.html").is_file());
+
+    let refused = run(dir.path(), &args);
+    assert_eq!(refused.code, 2);
+    escape_free(&refused);
+    assert!(
+        refused
+            .stderr
+            .contains("a\\u{1b}[2J-replay.html already exists."),
+        "{:?}",
+        refused.stderr
+    );
+
+    let json = run(dir.path(), &[&["--json"], &args[..], &["--force"]].concat());
+    assert_eq!(json.code, 0, "{}", json.stderr);
+    let summary: Value = serde_json::from_str(&json.stdout).unwrap();
+    assert_eq!(summary["output"], "a\u{1b}[2J-replay.html");
+
+    std::fs::write(
+        dir.path().join("b\u{1b}[2J.zip"),
+        zip_of(&[("app.dmp", b"MDMP")]),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("c\u{1b}[2J.zip"), b"PK\x03\x04 and no more").unwrap();
+    std::fs::create_dir(dir.path().join("e\u{1b}[2J")).unwrap();
+    for (extra, code, says) in [
+        (
+            &["--file", "b\u{1b}[2J.zip"][..],
+            1,
+            "b\\u{1b}[2J.zip has no replay.",
+        ),
+        (
+            &["--file", "c\u{1b}[2J.zip"],
+            1,
+            "c\\u{1b}[2J.zip is not a readable zip:",
+        ),
+        (
+            &["--file", "d\u{1b}[2J.bsr"],
+            2,
+            "Could not read d\\u{1b}[2J.bsr:",
+        ),
+        (
+            &["--file", "a\u{1b}[2J.bsr", "-o", "e\u{1b}[2J"],
+            2,
+            "e\\u{1b}[2J is a folder;",
+        ),
+        (
+            &[
+                "--file",
+                "a\u{1b}[2J.bsr",
+                "--format",
+                "frames",
+                "-o",
+                "a\u{1b}[2J.bsr",
+            ],
+            2,
+            "a\\u{1b}[2J.bsr is a file;",
+        ),
+    ] {
+        let run = run(dir.path(), &[&["reports", "replay"], extra].concat());
+        assert_eq!(run.code, code, "{extra:?}: {:?}", run.stderr);
+        escape_free(&run);
+        assert!(run.stderr.contains(says), "{:?}", run.stderr);
+    }
+}
+
 #[test]
 fn an_unprocessed_uecrash_or_another_file_is_not_read() {
     let dir = tempfile::tempdir().unwrap();

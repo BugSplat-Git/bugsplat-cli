@@ -110,8 +110,12 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
 }
 
 fn read_file(path: &Path) -> anyhow::Result<Found> {
-    let unreadable =
-        |error: std::io::Error| Error::Usage(format!("Could not read {}: {error}", path.display()));
+    let unreadable = |error: std::io::Error| {
+        Error::Usage(format!(
+            "Could not read {}: {error}",
+            output::clean_path(path)
+        ))
+    };
     let mut start = [0u8; 8];
     let read = File::open(path)
         .and_then(|mut file| file.read(&mut start))
@@ -125,7 +129,7 @@ fn read_file(path: &Path) -> anyhow::Result<Found> {
         if bytes.len() as u64 > archive::MAX_BREADCRUMBS {
             return Err(Error::Other(format!(
                 "{} is larger than a breadcrumb file can be.",
-                path.display()
+                output::clean_path(path)
             ))
             .into());
         }
@@ -142,8 +146,9 @@ fn read_file(path: &Path) -> anyhow::Result<Found> {
     let kind = archive::sniff(path)
         .map_err(unreadable)?
         .ok_or_else(|| replay::unrecognized(&path.to_string_lossy()))?;
-    found_in(archive::read(path, kind, archive::Purpose::Breadcrumbs)?)
-        .ok_or_else(|| Error::Other(format!("{} has no breadcrumbs.", path.display())).into())
+    found_in(archive::read(path, kind, archive::Purpose::Breadcrumbs)?).ok_or_else(|| {
+        Error::Other(format!("{} has no breadcrumbs.", output::clean_path(path))).into()
+    })
 }
 
 fn found_in(files: archive::ReplayFiles) -> Option<Found> {
@@ -182,11 +187,22 @@ fn summary(file: &str, breadcrumbs: &Breadcrumbs, end_ms: Option<f64>) -> String
     if !sdk.trim().is_empty() {
         text += &format!(" from {}", clean(sdk.trim()));
     }
+    let mut skipped = Vec::new();
     if breadcrumbs.invalid_entries > 0 {
-        text += &format!(
-            " ({} damaged or cut off, skipped)",
+        skipped.push(format!(
+            "{} damaged or cut off, skipped",
             breadcrumbs.invalid_entries
-        );
+        ));
+    }
+    if breadcrumbs.skipped_lanes > 0 {
+        skipped.push(format!(
+            "{} {} of entries damaged or of an unknown kind, skipped",
+            breadcrumbs.skipped_lanes,
+            plural(breadcrumbs.skipped_lanes, "lane"),
+        ));
+    }
+    if !skipped.is_empty() {
+        text += &format!(" ({})", skipped.join("; "));
     }
     if let Some(end) = end_ms.filter(|_| !breadcrumbs.entries.is_empty()) {
         text += &format!(

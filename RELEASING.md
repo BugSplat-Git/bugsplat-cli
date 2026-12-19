@@ -111,7 +111,7 @@ Each of these needs a person with access we do not give to automation.
 
 1. **Make the repository public.** The npm package and both install scripts download from GitHub Releases, which only works for a public repository.
 2. **Choose who publishes to npm.** That person needs permission to publish packages in the `@bugsplat` organization on npmjs.com. See "Publishing to npm".
-3. **Agree on the version.** `Cargo.toml` says `0.1.0`.
+3. **Agree on the version.** The version comes from `Cargo.toml`, which said `0.1.0` for the first release.
 4. **Sign the macOS binaries.** See "macOS signing and notarization". The certificate has to be a Developer ID Application certificate from our Apple Developer account, in three secrets of the `release` environment. They were added on 2026-12-12; without them, every tagged release fails in the macOS builds before it publishes anything.
 5. **Set up Windows signing.** See "Windows signing". Until it is set up, every tagged release fails before it publishes anything.
 

@@ -38,8 +38,9 @@ pub struct Args {
     /// Read a crash report archive (.zip) or a replay.bsr on disk instead of downloading one
     #[arg(long, value_name = "FILE")]
     pub file: Option<PathBuf>,
-    /// The page to write, or with --format frames the folder [default: crash-<ID>-replay.html,
-    /// or <FILE>-replay.html]
+    /// The page to write, or with --format frames the folder [default: crash-<ID>-replay.html, or
+    /// with --file the file's name without its extension plus -replay.html (replay.bsr writes
+    /// replay.html); a folder has no .html]
     #[arg(short, long, value_name = "PATH")]
     pub output: Option<PathBuf>,
     /// html: one page that plays the recording with no network access; frames: the JPEG frames

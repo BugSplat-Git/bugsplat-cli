@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod breadcrumbs;
 pub mod completions;
 pub mod crash_file;
 pub mod databases;
@@ -6,6 +7,8 @@ pub mod defects;
 pub mod feedback;
 pub mod groups;
 pub mod post;
+pub mod replay;
+pub mod report_download;
 pub mod report_upload;
 pub mod reports;
 pub mod symbols;

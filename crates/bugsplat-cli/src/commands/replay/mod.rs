@@ -16,11 +16,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use self::archive::ReplayFiles;
-use super::tool::{self, ToolArguments};
+use super::report_download;
 use crate::context::Context;
 use crate::output;
-
-const MAX_ARCHIVE: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Debug, ClapArgs)]
 #[command(after_help = "\
@@ -112,17 +110,10 @@ fn default_output(args: &Args) -> PathBuf {
     }
 }
 
-fn already_exists(output: &Path, what: &str) -> Error {
-    Error::Usage(format!(
-        "{} already {what}. Pass --force to replace it, or --output to write somewhere else.",
-        output::clean_path(output)
-    ))
-}
-
 /// An early check, before the download; the writes enforce it again because another
 /// run can create the output in between.
 fn check_output(output: &Path, format: Format, force: bool) -> Result<(), Error> {
-    let exists = |what: &str| already_exists(output, what);
+    let exists = |what: &str| output::already_exists(output, what);
     match format {
         Format::Html if output.is_dir() => Err(Error::Usage(format!(
             "{} is a folder; --output names the page to write.",
@@ -157,8 +148,6 @@ async fn read_file(path: PathBuf) -> anyhow::Result<ReplayFiles> {
     .map_err(Into::into)
 }
 
-/// `get-report` links the archive the app uploaded; the link is signed, so it is fetched
-/// without the bearer token and never printed.
 pub(crate) async fn download(
     ctx: &Context,
     id: u64,
@@ -168,88 +157,9 @@ pub(crate) async fn download(
         archive::Purpose::Replay => "replay",
         archive::Purpose::Breadcrumbs => "breadcrumbs",
     };
-    let report = tool::call_for_json(
-        ctx,
-        "get-report",
-        ToolArguments::for_database(ctx).set("id", id),
-    )
-    .await?;
-    let archive = report.get("crashArchive").filter(|a| !a.is_null());
-    let Some(archive) = archive else {
-        return Err(Error::Other(format!(
-            "Crash {id} has no crash archive, so it has no {what}."
-        ))
-        .into());
-    };
-    let Some(url) = archive.get("url").and_then(Value::as_str) else {
-        let why = archive
-            .get("unavailable")
-            .and_then(Value::as_str)
-            .unwrap_or("not available");
-        return Err(Error::Other(format!("The crash archive of crash {id} is {why}.")).into());
-    };
-    let url = url::Url::parse(url)
-        .ok()
-        .filter(|url| matches!(url.scheme(), "http" | "https"))
-        .ok_or_else(|| {
-            Error::Other("get-report returned a crash archive link that isn't a URL.".to_string())
-        })?;
-    if archive::is_uecrash_name(url.path()) {
-        return Err(archive::unprocessed().into());
-    }
-    let size = archive
-        .get("sizeKb")
-        .and_then(Value::as_f64)
-        .map_or(0, |kb| (kb * 1024.0) as u64);
-    if !ctx.config.quiet {
-        let size = if size < 1024 * 1024 {
-            format!("{} KB", size.div_ceil(1024))
-        } else {
-            format!("{:.1} MB", size as f64 / (1024.0 * 1024.0))
-        };
-        eprintln!("Downloading the crash archive of crash {id} ({size})");
-    }
-
-    let http = bugsplat_core::http_client()?;
-    let mut response = http
-        .get(url)
-        .timeout(
-            bugsplat_core::REQUEST_TIMEOUT + std::time::Duration::from_secs(size / (16 * 1024)),
-        )
-        .send()
-        .await
-        .map_err(|error| {
-            Error::Other(format!(
-                "Downloading the crash archive failed: {}",
-                error.without_url()
-            ))
-        })?;
-    if !response.status().is_success() {
-        return Err(Error::api(
-            response.status().as_u16(),
-            format!(
-                "Downloading the crash archive failed: HTTP {}",
-                response.status()
-            ),
-        )
-        .into());
-    }
-    let mut file = tempfile::NamedTempFile::new()?;
-    let mut written = 0u64;
-    while let Some(chunk) = response.chunk().await.map_err(|error| {
-        Error::Other(format!(
-            "Downloading the crash archive failed: {}",
-            error.without_url()
-        ))
-    })? {
-        written += chunk.len() as u64;
-        if written > MAX_ARCHIVE {
-            return Err(Error::Other("The crash archive is larger than 4 GiB.".to_string()).into());
-        }
-        file.write_all(&chunk)?;
-    }
-    file.flush()?;
-    let path = file.into_temp_path();
+    let path = report_download::fetch(ctx, id, None, Some(what))
+        .await?
+        .into_temp_path();
     tokio::task::spawn_blocking(move || {
         let kind = archive::sniff(&path)?.ok_or_else(archive::unreadable)?;
         archive::read(&path, kind, purpose)
@@ -338,29 +248,13 @@ fn write_frames(blob: &[u8], output: &Path, args: &Args, ctx: &Context) -> anyho
     output::print_text(&text)
 }
 
-/// Writes a temporary file beside `path` and renames it into place, so the page appears
-/// whole, `--force` replaces a link at `path` instead of writing through it, and without
-/// `--force` the rename fails if the page appeared since `check_output`.
+/// Writes a temporary file beside `path` and renames it into place, so the page appears whole.
 fn write_file(path: &Path, bytes: &[u8], force: bool) -> anyhow::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let parent = output::parent(path);
     fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
-    if force {
-        file.persist(path)?;
-    } else {
-        file.persist_noclobber(path).map_err(|error| {
-            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-                anyhow::Error::from(already_exists(path, "exists"))
-            } else {
-                error.error.into()
-            }
-        })?;
-    }
-    Ok(())
+    output::persist(file, path, force)
 }
 
 /// Fails rather than replace anything already at `path`, a link included.
@@ -371,7 +265,7 @@ fn create_new(path: &Path) -> anyhow::Result<fs::File> {
         .open(path)
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::AlreadyExists {
-                already_exists(path, "exists").into()
+                output::already_exists(path, "exists").into()
             } else {
                 error.into()
             }

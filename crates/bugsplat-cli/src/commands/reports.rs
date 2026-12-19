@@ -1,12 +1,12 @@
-//! `reports`: `list-reports`, `get-report` and `reprocess-report`, `replay` and `breadcrumbs`.
+//! `reports`: `list-reports`, `get-report` and `reprocess-report`, `download`, `replay`,
+//! `breadcrumbs` and `upload`.
 //! https://github.com/BugSplat-Git/bugsplat-cli/issues/4
 
 use bugsplat_core::Error;
 use clap::{Args, Subcommand};
 
-use super::report_upload;
 use super::tool::{self, FILTER_HELP, ToolArguments};
-use super::{breadcrumbs, replay};
+use super::{breadcrumbs, replay, report_download, report_upload};
 use crate::context::Context;
 use crate::output::confirm;
 
@@ -17,6 +17,9 @@ pub enum ReportsCommand {
     List(Box<ListArgs>),
     /// Show one crash report in full
     Get(GetArgs),
+    /// Save the zip the app uploaded with a crash report: the crash file, logs and other
+    /// attached files
+    Download(report_download::Args),
     /// Ask BugSplat to process a crash report again, for example after uploading its symbols
     Reprocess(ReprocessArgs),
     /// Experimental: save a crash's replay, the last seconds on screen before the crash, as a
@@ -134,6 +137,7 @@ pub async fn run(command: ReportsCommand, ctx: &Context) -> anyhow::Result<()> {
             let arguments = ToolArguments::for_database(ctx).set("id", args.id);
             tool::call(ctx, "get-report", arguments).await
         }
+        ReportsCommand::Download(args) => report_download::run(args, ctx).await,
         ReportsCommand::Reprocess(args) => {
             if args.force {
                 let prompt = format!(

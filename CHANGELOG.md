@@ -2,6 +2,15 @@
 
 Changes that affect people who use `bugsplat`. Each version's section becomes the notes of its GitHub Release.
 
+## v0.6.0
+
+**New**
+
+- **Save a crash's replay.** `bugsplat reports replay <id>` saves the last seconds on screen before a crash as a page that plays offline, or as JPEG images with `--format frames`. Experimental. ([#49](https://github.com/BugSplat-Git/bugsplat-cli/pull/49))
+- **Print a crash's breadcrumbs.** `bugsplat reports breadcrumbs <id>` prints what the app recorded before a crash, oldest first, or as JSON with `--format json`. Experimental. ([#49](https://github.com/BugSplat-Git/bugsplat-cli/pull/49))
+
+Both commands also read a crash report archive on disk with `--file`. Replays and breadcrumbs can contain personal data.
+
 ## v0.5.0
 
 **New**

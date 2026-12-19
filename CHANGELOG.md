@@ -2,6 +2,17 @@
 
 Changes that affect people who use `bugsplat`. Each version's section becomes the notes of its GitHub Release.
 
+## v0.7.0
+
+**New**
+
+- **Download a crash report's files.** `bugsplat reports download <id>` saves the zip the app uploaded with a crash report, which holds the crash file and any attached files such as logs. ([#72](https://github.com/BugSplat-Git/bugsplat-cli/pull/72))
+
+**Fixed**
+
+- **Portrait replays fit on screen.** The page that `bugsplat reports replay` saves no longer makes a phone recording taller than the window. ([#73](https://github.com/BugSplat-Git/bugsplat-cli/pull/73))
+- **Replay and breadcrumb downloads try again.** If a download fails, `reports replay` and `reports breadcrumbs` try once more with a new link. ([#72](https://github.com/BugSplat-Git/bugsplat-cli/pull/72))
+
 ## v0.6.0
 
 **New**

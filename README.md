@@ -50,6 +50,8 @@ The table lists the commands in the first release.
 | `bugsplat reports replay <id>` | Experimental. Save a crash's replay as a page that plays offline, or with `--format frames` as its JPEG frames. `--file` reads a crash report archive on disk instead |
 | `bugsplat reports breadcrumbs <id>` | Experimental. Print the breadcrumbs the app recorded before a crash, one line per breadcrumb, or with `--format json` as JSON. `--file` reads a breadcrumb file or a crash report archive on disk instead |
 | `bugsplat groups list`, `groups get <id>`, `groups set-status <id> <status>` | List crash groups, show one, or change its status |
+| `bugsplat grouping list`, `grouping add <action> <pattern>`, `grouping test` | Read a database's crash grouping rules, add one, or show where the rules key a crash and which rule decided it |
+| `bugsplat grouping export [file]`, `grouping import <file>` | Write a database's grouping rules to a file as a backup, or restore them from one |
 | `bugsplat versions list` | List application versions |
 | `bugsplat defects create`, `link`, `unlink` | File a crash group as a defect in your issue tracker, link it to a defect that already exists, or remove the link |
 | `bugsplat reports upload <file>` | Post a crash file to a database, or with `--stack-trace` an error from a stack trace in text |

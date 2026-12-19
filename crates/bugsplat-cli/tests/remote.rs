@@ -80,6 +80,67 @@ fn tools() -> Value {
                 "required": ["id"],
             },
         },
+        {
+            "name": "list-grouping-rules",
+            "description": "List a database's crash grouping rules.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "database": {"type": "string"},
+                    "format": {"type": "string", "enum": ["text", "json"]},
+                },
+                "required": [],
+            },
+        },
+        {
+            "name": "add-grouping-rule",
+            "description": "Add one crash grouping rule.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "action": {"type": "string", "enum": ["group-by", "group-after", "ignore"]},
+                    "platforms": {"type": "array", "items": {"type": ["string", "integer"]}},
+                    "property": {"type": "string", "enum": ["function", "file"]},
+                    "ifUnchanged": {"type": "string"},
+                    "dryRun": {"type": "boolean"},
+                    "database": {"type": "string"},
+                    "format": {"type": "string", "enum": ["text", "json"]},
+                },
+                "required": ["pattern", "action", "platforms"],
+            },
+        },
+        {
+            "name": "set-grouping-rules",
+            "description": "Replace a database's crash grouping rules.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "rules": {"type": "array", "items": {"type": "object"}},
+                    "ifUnchanged": {"type": "string"},
+                    "dryRun": {"type": "boolean"},
+                    "database": {"type": "string"},
+                    "format": {"type": "string", "enum": ["text", "json"]},
+                },
+                "required": ["rules"],
+            },
+        },
+        {
+            "name": "test-grouping-rules",
+            "description": "Say where the grouping rules key a crash.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "reportId": {"type": "integer"},
+                    "frames": {"type": "array", "items": {"type": ["string", "object"]}},
+                    "platform": {"type": ["string", "integer"]},
+                    "rules": {"type": "array", "items": {"type": "object"}},
+                    "database": {"type": "string"},
+                    "format": {"type": "string", "enum": ["text", "json"]},
+                },
+                "required": [],
+            },
+        },
     ])
 }
 
@@ -969,4 +1030,237 @@ async fn bad_arguments_are_usage_errors_that_call_nothing() {
             "{args:?} reached the server"
         );
     }
+}
+
+#[tokio::test]
+async fn grouping_list_and_add_map_their_arguments() {
+    assert_call(
+        &["grouping", "list", "-b", "Fred"],
+        "list-grouping-rules",
+        json!({"database": "Fred"}),
+    )
+    .await;
+    assert_call(
+        &[
+            "grouping",
+            "add",
+            "ignore",
+            "coreclr!*",
+            "--platform",
+            "dotnet",
+        ],
+        "add-grouping-rule",
+        json!({"action": "ignore", "pattern": "coreclr!*", "platforms": ["dotnet"]}),
+    )
+    .await;
+    assert_call(
+        &[
+            "grouping",
+            "add",
+            "group-after",
+            "src/**/*.cpp",
+            "--platform",
+            "windows",
+            "--platform",
+            "17",
+            "--property",
+            "file",
+            "--if-unchanged",
+            "abc123def456",
+            "--dry-run",
+        ],
+        "add-grouping-rule",
+        json!({
+            "action": "group-after",
+            "pattern": "src/**/*.cpp",
+            "platforms": ["windows", 17],
+            "property": "file",
+            "ifUnchanged": "abc123def456",
+            "dryRun": true,
+        }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn grouping_add_rejects_an_action_the_server_does_not_take() {
+    let server = MockServer::start().await;
+    let run = bugsplat(
+        &server,
+        &["grouping", "add", "skip", "a*", "--platform", "dotnet"],
+    )
+    .await;
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn grouping_test_maps_its_arguments() {
+    assert_call(
+        &["grouping", "test", "--report", "77"],
+        "test-grouping-rules",
+        json!({"reportId": 77}),
+    )
+    .await;
+    assert_call(
+        &[
+            "grouping",
+            "test",
+            "--platform",
+            "dotnet",
+            "KERNELBASE!RaiseException",
+            "coreclr!IL_Throw",
+            "MyApp!Form1.OnClick",
+        ],
+        "test-grouping-rules",
+        json!({
+            "platform": "dotnet",
+            "frames": ["KERNELBASE!RaiseException", "coreclr!IL_Throw", "MyApp!Form1.OnClick"],
+        }),
+    )
+    .await;
+}
+
+/// The rule set `list-grouping-rules` returns for the export tests.
+fn grouping_rules() -> Value {
+    json!([
+        {"crashTypes": [8], "propertyType": 1, "globPattern": "coreclr!*", "action": 3},
+        {"crashTypes": [1, 17], "propertyType": 1, "globPattern": "KERNELBASE*", "action": 2},
+    ])
+}
+
+fn grouping_listing(request: &Request) -> ResponseTemplate {
+    let arguments = &body(request)["params"]["arguments"];
+    if body(request)["params"]["name"] != "list-grouping-rules" {
+        return text_result(request, "saved");
+    }
+    if arguments["format"] != "json" {
+        return text_result(request, "Database Fred has 2 grouping rules");
+    }
+    text_result(
+        request,
+        &json!({"database": "Fred", "fingerprint": "abc123def456", "ruleCount": 2, "rules": grouping_rules()})
+            .to_string(),
+    )
+}
+
+#[tokio::test]
+async fn grouping_export_writes_the_rules_as_a_file_import_reads_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("rules.json");
+    let server = server_with(grouping_listing).await;
+
+    let run = bugsplat(
+        &server,
+        &["grouping", "export", file.to_str().unwrap(), "-b", "Fred"],
+    )
+    .await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout.contains("Wrote 2 grouping rules to"),
+        "{}",
+        run.stdout
+    );
+
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written, grouping_rules());
+
+    // The file goes back as the whole rule set, which is what restoring a backup is.
+    let server = server_with(grouping_listing).await;
+    let run = bugsplat(
+        &server,
+        &[
+            "grouping",
+            "import",
+            file.to_str().unwrap(),
+            "-b",
+            "Fred",
+            "--yes",
+        ],
+    )
+    .await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let calls = requests(&server, "tools/call").await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        body(&calls[0])["params"],
+        json!({"name": "set-grouping-rules", "arguments": {"database": "Fred", "rules": grouping_rules()}})
+    );
+}
+
+#[tokio::test]
+async fn grouping_export_without_a_file_prints_the_rules() {
+    let server = server_with(grouping_listing).await;
+    let run = bugsplat(&server, &["grouping", "export", "-b", "Fred"]).await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        serde_json::from_str::<Value>(&run.stdout).unwrap(),
+        grouping_rules()
+    );
+}
+
+#[tokio::test]
+async fn grouping_import_needs_yes_without_a_terminal() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("rules.json");
+    std::fs::write(&file, grouping_rules().to_string()).unwrap();
+    let server = MockServer::start().await;
+
+    let run = bugsplat(
+        &server,
+        &["grouping", "import", file.to_str().unwrap(), "-b", "Fred"],
+    )
+    .await;
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert!(
+        run.stderr.contains("Replace every grouping rule of Fred"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("--yes"), "{}", run.stderr);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_grouping_import_dry_run_asks_nothing_and_saves_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("rules.json");
+    std::fs::write(&file, grouping_rules().to_string()).unwrap();
+    let server = server().await;
+
+    let run = bugsplat(
+        &server,
+        &[
+            "grouping",
+            "import",
+            file.to_str().unwrap(),
+            "-b",
+            "Fred",
+            "--dry-run",
+        ],
+    )
+    .await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let calls = requests(&server, "tools/call").await;
+    assert_eq!(
+        body(&calls[0])["params"]["arguments"],
+        json!({"database": "Fred", "rules": grouping_rules(), "dryRun": true})
+    );
+}
+
+#[tokio::test]
+async fn grouping_import_refuses_a_file_that_holds_no_rules() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("rules.json");
+    std::fs::write(&file, "{\"groups\": []}").unwrap();
+    let server = MockServer::start().await;
+
+    let run = bugsplat(
+        &server,
+        &["grouping", "import", file.to_str().unwrap(), "--yes"],
+    )
+    .await;
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert!(run.stderr.contains("grouping export"), "{}", run.stderr);
+    assert!(server.received_requests().await.unwrap().is_empty());
 }

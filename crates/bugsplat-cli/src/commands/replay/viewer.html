@@ -11,7 +11,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'sha256-mILNdfqDcLd9DuphE/ygCdiwk6corfHr0AlZOYBJB0w='; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'sha256-NaKdPgyZiSt4ptULN48KQ+zZVNcSJkzl+ORuH3UDmi4='; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
@@ -80,7 +80,7 @@
       }
       .viewport {
         position: relative;
-        background: #000;
+        background: var(--border);
         border-radius: 6px;
         overflow: hidden;
         aspect-ratio: 16 / 9;
@@ -240,7 +240,7 @@
         ]
           .filter(Boolean)
           .join(' · ');
-        if (data.width > 0 && data.height > 0) {
+        if (data.width > 0 && data.height > 0 && data.width / data.height > 16 / 9) {
           el('viewport').style.aspectRatio = data.width + ' / ' + data.height;
         }
         if (!frames.length) {

@@ -2,7 +2,7 @@
 
 The first release was v0.1.0, and `@bugsplat/cli` is on npm. v0.2.0 is the first release with a signed Windows executable, and v0.3.0 the first with signed macOS binaries. This page lists what a release does, what had to be in place before the first one, and the steps for each release.
 
-Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`, which dist generates. That workflow is the only thing in the repository that creates a GitHub Release or publishes a package.
+Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from `dist-workspace.toml`. Pushing a version tag (`v<version>`) runs `.github/workflows/release.yml`, which dist generates. That workflow is the only thing in the repository that creates a GitHub Release or publishes a package.
 
 ## What a release contains
 
@@ -291,8 +291,8 @@ We have not signed a build, because the signing account is not set up. Everythin
 
    ```bash
    git switch main && git pull
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag "v<version>"
+   git push origin "v<version>"
    ```
 
 5. **Watch the Release workflow** with `gh run watch`. It builds the five targets, signs and checks the Windows and macOS files, creates the GitHub Release, and publishes the npm package.
@@ -305,7 +305,7 @@ We have not signed a build, because the signing account is not set up. Everythin
    npx bugsplat --version
    ```
 
-   `bugsplat --version` prints the version and the target, for example `bugsplat 0.1.0 (aarch64-apple-darwin)`. Repeat on Windows and on Linux.
+   `bugsplat --version` prints the version and the target, in the form `bugsplat <version> (<target>)`, such as `aarch64-apple-darwin` for the target. Repeat on Windows and on Linux.
 8. **Check the macOS signature** with the two `codesign` commands above, on the binary npm installed: `node_modules/@bugsplat/cli/node_modules/.bin_real/bugsplat`. On Windows, check `bugsplat.exe` in the same folder with `Get-AuthenticodeSignature` (see "Windows signing").
 9. **Sign in with the released binary** on macOS: `bugsplat login`, then `bugsplat whoami`. After the next release, upgrade and run `bugsplat whoami` again. macOS should not ask for your password.
 

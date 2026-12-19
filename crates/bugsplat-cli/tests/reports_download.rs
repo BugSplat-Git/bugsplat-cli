@@ -291,6 +291,18 @@ async fn an_existing_file_needs_force_and_survives_a_failed_download() {
     assert_eq!(std::fs::read(&saved).unwrap(), zip);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_dangling_link_at_the_output_is_refused_before_the_download() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("gone.zip", dir.path().join("crash-42.zip")).unwrap();
+    let run = run(&server, dir.path(), &DOWNLOAD).await;
+    assert_eq!(run.code, 2);
+    assert!(run.stderr.contains("--force"), "{}", run.stderr);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn an_expired_link_is_replaced_once() {
     let expired = b"<Error><Code>AccessDenied</Code></Error>".to_vec();

@@ -56,7 +56,8 @@ pub async fn run(args: Args, ctx: &Context) -> anyhow::Result<()> {
         ))
         .into());
     }
-    if output.exists() && !args.force {
+    // Unlike `exists`, this also sees a link whose target is gone.
+    if output.symlink_metadata().is_ok() && !args.force {
         return Err(output::already_exists(&output, "exists").into());
     }
 

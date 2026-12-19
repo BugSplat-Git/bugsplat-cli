@@ -284,7 +284,7 @@ We have not signed a build, because the signing account is not set up. Everythin
 
 ## Release checklist
 
-1. **Set the version.** Change `version` under `[workspace.package]` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge the change to `main` through a pull request. The tag has to match this version.
+1. **Set the version.** Change `version` under `[workspace.package]` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, add the version's section to `CHANGELOG.md`, and merge the change to `main` through a pull request. The tag has to match this version. The section is headed `## v0.1.0` and lists what changed for people who use `bugsplat`, under the bold labels "Breaking", "New", and "Fixed". `release-notes.yml` puts it at the top of the GitHub Release; CI fails when it is missing.
 2. **Build every target.** Run the "Build release artifacts" workflow on `main` and wait for every job to pass.
 3. **Rehearse with a prerelease** when the release workflow, signing or publishing changed since the last release. Set the version to a prerelease such as `0.3.1-rc.1`, tag it `v0.3.1-rc.1`, and push the tag. The workflow creates a GitHub prerelease and publishes it to npm under the `next` tag. Check the files. You can delete the GitHub prerelease and its tag, but the npm version stays: npm never lets a version number be used twice, and allows unpublishing only in the first 72 hours.
 4. **Tag the release** on the `main` commit from step 1:
@@ -296,7 +296,7 @@ We have not signed a build, because the signing account is not set up. Everythin
    ```
 
 5. **Watch the Release workflow** with `gh run watch`. It builds the five targets, signs and checks the Windows and macOS files, creates the GitHub Release, and publishes the npm package.
-6. **Check the GitHub Release.** It has the files listed under "What a release contains".
+6. **Check the GitHub Release.** It has the files listed under "What a release contains", and its notes start with the version's section of `CHANGELOG.md`. If the `release-notes` job failed, the release keeps dist's plainer notes; rerun the job.
 7. **Check the npm package** in an empty folder. If the publish job failed, publish by hand first (see "Publishing by hand"):
 
    ```bash

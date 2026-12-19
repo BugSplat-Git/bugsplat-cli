@@ -1,0 +1,31 @@
+name: Format the release notes
+
+# Called by release.yml (dist's `post-announce-jobs` in dist-workspace.toml) after the release
+# is out. If it fails, the release keeps the notes dist wrote.
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-notes:
+    name: Format the release notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      TAG: ${{ fromJson(inputs.plan).announcement_tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rewrite the notes
+        run: |
+          gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/current.md"
+          .github/scripts/release-notes.sh "$TAG" "$RUNNER_TEMP/current.md" > "$RUNNER_TEMP/notes.md"
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"

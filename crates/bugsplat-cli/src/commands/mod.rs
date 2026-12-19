@@ -5,6 +5,7 @@ pub mod crash_file;
 pub mod databases;
 pub mod defects;
 pub mod feedback;
+pub mod grouping;
 pub mod groups;
 pub mod post;
 pub mod replay;
@@ -27,6 +28,7 @@ pub async fn run(command: Command, ctx: &Context) -> anyhow::Result<()> {
         Command::Reports(command) => reports::run(command, ctx).await,
         Command::Feedback(command) => feedback::run(command, ctx).await,
         Command::Groups(command) => groups::run(command, ctx).await,
+        Command::Grouping(command) => grouping::run(command, ctx).await,
         Command::Versions(command) => versions::run(command, ctx).await,
         Command::Defects(command) => defects::run(command, ctx).await,
         Command::Symbols(command) => symbols::run(command, ctx).await,

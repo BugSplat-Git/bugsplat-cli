@@ -397,6 +397,46 @@ fn takes_json_format(schema: &Value) -> bool {
     }
 }
 
+/// Calls `tool` for its JSON and returns the document, for a command that does something
+/// with the result rather than printing it. The tool's own error becomes an API error.
+pub(crate) async fn document(
+    ctx: &Context,
+    tool: &str,
+    arguments: ToolArguments,
+) -> anyhow::Result<Value> {
+    let mut client = connect(ctx).await?;
+    let mut arguments = arguments.into_map();
+    arguments.insert("format".to_string(), json!("json"));
+    let arguments = Value::Object(arguments);
+    if ctx.config.verbose {
+        eprintln!(
+            "Calling {tool} at {} with {arguments}",
+            ctx.config.mcp_url()
+        );
+    }
+    let result = client.call_tool(tool, arguments).await;
+    client.close().await;
+    let result = result?;
+    if result.is_error {
+        let message = if result.text.is_empty() {
+            "The tool failed without a message.".to_string()
+        } else {
+            result.text
+        };
+        return Err(Error::api(None, message).into());
+    }
+    if let Some(structured) = result.structured {
+        return Ok(structured);
+    }
+    serde_json::from_str(&result.text).map_err(|error| {
+        Error::api(
+            None,
+            format!("{tool} did not answer with JSON ({error}): {}", result.text),
+        )
+        .into()
+    })
+}
+
 async fn call_with(
     ctx: &Context,
     mut client: McpClient,

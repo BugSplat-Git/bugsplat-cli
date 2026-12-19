@@ -385,7 +385,7 @@ fn now_micros() -> i64 {
         .map_or(0, |since| since.as_millis() as i64 * 1000)
 }
 
-/// The same files the web app's "Download recording" puts in its zip.
+/// The same files the web app's replay "Download" puts in its zip.
 fn write_frame_folder(
     replay: &bsr::Replay,
     data: &Value,

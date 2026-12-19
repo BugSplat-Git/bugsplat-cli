@@ -46,6 +46,7 @@ The table lists the commands in the first release.
 | `bugsplat login`, `logout`, `whoami` | Sign in through your browser, sign out, and show who is signed in |
 | `bugsplat databases list`, `databases create <name>` | List the databases you can open, or create one. `--from <database>` copies settings from an existing database, and the new one joins its company. BugSplat may adjust the name, and the CLI prints the name it used |
 | `bugsplat reports list`, `reports get <id>`, `reports reprocess <id>` | List crash reports, show one, or ask BugSplat to process one again |
+| `bugsplat reports download <id>` | Save the zip the app uploaded with a crash report, which holds the crash file and any attached files such as logs |
 | `bugsplat reports replay <id>` | Experimental. Save a crash's replay as a page that plays offline, or with `--format frames` as its JPEG frames. `--file` reads a crash report archive on disk instead |
 | `bugsplat reports breadcrumbs <id>` | Experimental. Print the breadcrumbs the app recorded before a crash, one line per breadcrumb, or with `--format json` as JSON. `--file` reads a breadcrumb file or a crash report archive on disk instead |
 | `bugsplat groups list`, `groups get <id>`, `groups set-status <id> <status>` | List crash groups, show one, or change its status |
@@ -76,6 +77,18 @@ These options work with every command:
 | `--verbose` | | Print more detail about what the command is doing |
 
 Results go to stdout and errors go to stderr. The exit code is 0 for success, 1 for a failure, 2 for a usage error, and 3 when you are not signed in.
+
+## Download a report's files
+
+`bugsplat reports download` saves the zip the app uploaded with a crash report. It holds the crash file and any attached files, such as logs:
+
+```bash
+bugsplat reports download 42                 # crash-42.zip
+bugsplat reports download 42 -o report.zip   # another path
+bugsplat --json reports download 42          # print output and sizeBytes
+```
+
+An existing file is only replaced with `--force`. The zip can contain personal data, for example in logs and screenshots.
 
 ## Replays
 

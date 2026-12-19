@@ -8,6 +8,7 @@ pub mod feedback;
 pub mod groups;
 pub mod post;
 pub mod replay;
+pub mod report_download;
 pub mod report_upload;
 pub mod reports;
 pub mod symbols;

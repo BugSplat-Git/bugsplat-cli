@@ -4,7 +4,8 @@
 use clap::{Args, Parser, Subcommand};
 
 use crate::commands::{
-    auth, completions, databases, defects, feedback, groups, reports, symbols, tool, versions,
+    auth, completions, databases, defects, feedback, grouping, groups, reports, symbols, tool,
+    versions,
 };
 
 #[derive(Debug, Parser)]
@@ -108,6 +109,9 @@ pub enum Command {
     /// List, read and update crash groups
     #[command(subcommand)]
     Groups(groups::GroupsCommand),
+    /// Read, change, back up and test the crash grouping rules
+    #[command(subcommand)]
+    Grouping(grouping::GroupingCommand),
     /// List application versions
     #[command(subcommand)]
     Versions(versions::VersionsCommand),
